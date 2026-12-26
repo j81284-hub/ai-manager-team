@@ -21,6 +21,10 @@ class FileStat(TypedDict):
 def collect_stats(directory: str | os.PathLike[str]) -> list[FileStat]:
     """Recursively collect file counts and byte totals by extension."""
     root = Path(directory)
+    if not root.exists():
+        raise FileNotFoundError(root)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
     grouped: dict[str, dict[str, int]] = {}
     for current, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = [name for name in dirnames if not (Path(current) / name).is_symlink()]
@@ -31,18 +35,20 @@ def collect_stats(directory: str | os.PathLike[str]) -> list[FileStat]:
             ext = path.suffix.lower() or "(none)"
             group = grouped.setdefault(ext, {"count": 0, "bytes": 0})
             group["count"] += 1
-            group["bytes"] += path.stat().st_size
+            group["bytes"] += path.stat(follow_symlinks=False).st_size
 
     return [
         {"ext": ext, "count": values["count"], "bytes": values["bytes"]}
-        for ext, values in sorted(grouped.items(), key=lambda item: item[1]["bytes"], reverse=True)
+        for ext, values in sorted(grouped.items(), key=lambda item: (-item[1]["bytes"], item[0]))
     ]
 
 
 def apply_top(stats: list[FileStat], top: int | None) -> list[FileStat]:
     """Keep the largest ``top`` groups and combine the remainder."""
+    if top is not None and top < 1:
+        raise ValueError("top must be a positive integer")
     if top is None or top >= len(stats):
-        return stats
+        return list(stats)
     selected = stats[:top]
     remainder = stats[top:]
     selected.append(
@@ -89,6 +95,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=_positive_int)
     args = parser.parse_args(argv)
 
+    if not args.directory.exists():
+        print(f"error: path does not exist: {args.directory}", file=sys.stderr)
+        return 2
     if not args.directory.is_dir():
         print(f"error: not a directory: {args.directory}", file=sys.stderr)
         return 2
