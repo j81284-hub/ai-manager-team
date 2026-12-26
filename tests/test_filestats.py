@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -552,7 +553,7 @@ def test_find_duplicates_does_not_open_unique_sizes_and_reads_in_chunks(tmp_path
     (tmp_path / "two.bin").write_bytes(b"a" * (1024 * 1024 + 1))
     opened = []
     read_sizes = []
-    original_open = __import__("pathlib").Path.open
+    original_open = Path.open
 
     class TrackingFile:
         def __init__(self, file):
@@ -577,18 +578,28 @@ def test_find_duplicates_does_not_open_unique_sizes_and_reads_in_chunks(tmp_path
     find_duplicates(tmp_path)
     assert "unique" not in opened
     assert read_sizes
-    assert max(read_sizes) <= 1024 * 1024
+    assert all(0 < size <= 1024 * 1024 for size in read_sizes)
+    assert len(read_sizes) >= 4
 
 
-def test_find_duplicates_filters_and_uses_posix_nested_paths(tmp_path):
+def test_duplicates_cli_filters_and_uses_posix_nested_paths(tmp_path, capsys):
     nested = tmp_path / "sub"
     nested.mkdir()
-    (nested / "a.log").write_bytes(b"ignored")
+    (nested / "a.log").write_bytes(b"excluded")
+    (tmp_path / "excluded.log").write_bytes(b"excluded")
+    (nested / "small-a.txt").write_bytes(b"no")
+    (tmp_path / "small-b.txt").write_bytes(b"no")
     (nested / "b.txt").write_bytes(b"kept")
     (tmp_path / "copy.txt").write_bytes(b"kept")
 
-    groups = find_duplicates(tmp_path, min_size=4, exclude=("log",))
-    assert groups[0]["paths"] == ["copy.txt", "sub/b.txt"]
+    assert main([str(tmp_path), "--duplicates", "--min-size", "4", "--exclude", "log"]) == 0
+    assert capsys.readouterr().out == (
+        "2 files, 4 bytes each, sha256 79f076abdd19\n"
+        "  copy.txt\n"
+        "  sub/b.txt\n"
+        "\n"
+        "Duplicate groups: 1, wasted bytes: 4\n"
+    )
 
 
 def test_find_duplicates_skips_unreadable_file_with_warning(tmp_path, monkeypatch, capsys):
@@ -596,16 +607,19 @@ def test_find_duplicates_skips_unreadable_file_with_warning(tmp_path, monkeypatc
     (tmp_path / "good-b").write_bytes(b"same")
     unreadable = tmp_path / "bad"
     unreadable.write_bytes(b"same")
-    original_open = __import__("pathlib").Path.open
+    original_open = Path.open
 
     def failing_open(path, *args, **kwargs):
         if path.name == "bad":
             raise OSError("permission denied")
         return original_open(path, *args, **kwargs)
 
-    monkeypatch.setattr("pathlib.Path.open", failing_open)
-    assert find_duplicates(tmp_path)[0]["paths"] == ["good-a", "good-b"]
-    assert "warning: cannot read: bad" in capsys.readouterr().err
+    monkeypatch.setattr(Path, "open", failing_open)
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert "  good-a\n  good-b\n" in captured.out
+    assert "Duplicate groups: 1, wasted bytes: 4" in captured.out
+    assert "warning: cannot read: bad" in captured.err
 
 
 def test_duplicates_cli_text_human_json_and_empty(tmp_path, capsys):
@@ -634,6 +648,14 @@ def test_duplicates_cli_text_human_json_and_empty(tmp_path, capsys):
     (tmp_path / "empty-b").unlink()
     assert main([str(tmp_path), "--duplicates"]) == 0
     assert capsys.readouterr().out == "Duplicate groups: 0, wasted bytes: 0\n"
+    assert main([str(tmp_path), "--duplicates", "--human"]) == 0
+    assert capsys.readouterr().out == "Duplicate groups: 0, wasted: 0 B\n"
+    assert main([str(tmp_path), "--duplicates", "--human", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "groups": [],
+        "total_groups": 0,
+        "total_wasted": 0,
+    }
 
 
 @pytest.mark.parametrize("conflict", [["--top", "1"], ["--sort", "count"], ["--sort", "size"]])
@@ -646,3 +668,5 @@ def test_duplicates_cli_rejects_conflicting_options(tmp_path, conflict):
     )
     assert result.returncode == 2
     assert "--duplicates" in result.stderr
+    assert conflict[0] in result.stderr
+    assert result.stdout == ""
