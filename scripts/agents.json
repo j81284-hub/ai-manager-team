@@ -27,7 +27,7 @@
         "claude",
         "--permission-mode", "acceptEdits",
         "--permission-prompts", "none",
-        "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(.venv/Scripts/python.exe *),Bash(./.venv/Scripts/python.exe *),PowerShell(.venv\\Scripts\\python.exe *),PowerShell(.\\.venv\\Scripts\\python.exe *),PowerShell(.venv/Scripts/python.exe *),PowerShell(./.venv/Scripts/python.exe *),PowerShell(& .venv\\Scripts\\python.exe *),PowerShell(& .\\.venv\\Scripts\\python.exe *)",
+        "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(.venv/Scripts/python.exe *),Bash(./.venv/Scripts/python.exe *)",
         "-p"
       ]
     }
