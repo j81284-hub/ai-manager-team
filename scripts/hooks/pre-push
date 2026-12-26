@@ -1,0 +1,12 @@
+#!/bin/sh
+# Local guard rail: refuse direct pushes to main. Work goes through a branch and a PR.
+# Enable once per clone:  git config core.hooksPath scripts/hooks
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "Blocked: direct push to main is not allowed. Push a task/ branch and open a PR." >&2
+    exit 1
+  fi
+done
+
+exit 0

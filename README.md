@@ -1,0 +1,74 @@
+# AI 經理團 — 第一階段練習場
+
+多個 AI 代理（agent）在同一個 repo 裡分工、互審，由人類董事長拍板。第一階段只用兩個代理（Codex 與 Antigravity），由你手動調度，先把流程跑順。
+
+## 架構
+
+```
+董事長（你）
+   │  指派 author / reviewer、合併 PR
+   ▼
+Codex  ⇄  Antigravity      互審 (mutual review)
+   │
+   ▼
+Git repo + CI               共享狀態、驗收關卡
+```
+
+之後再依序加入：CEO（Muse Code，負責立案與驗收）→ 第二視角（非 Meta 的模型）→ Orca（自動派工）。
+
+## 檔案導覽
+
+| 路徑 | 用途 |
+|---|---|
+| `AGENTS.md` | 所有代理的工作規則、決策規則、紅線 |
+| `docs/runbook.md` | 一輪怎麼跑，含可直接貼給代理的提示詞 |
+| `docs/first-task.md` | 第一題的規格，照著開成 issue #1 |
+| `docs/decisions/` | 爭議裁決紀錄 |
+| `.github/workflows/ci.yml` | CI：lint、格式、測試 |
+| `.github/workflows/release.yml` | CD：打 `v*` tag 時建置並發佈到 GitHub Releases |
+| `.github/ISSUE_TEMPLATE/task.md` | 任務規格模板 |
+| `.github/pull_request_template.md` | PR 模板 |
+| `scripts/check-env.ps1` | 檢查 Windows 上需要的工具是否裝好 |
+| `scripts/hooks/pre-push` | 本機擋下直接 push 到 `main` |
+
+## 第一次設定
+
+1. 檢查環境（Windows PowerShell）：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\check-env.ps1
+   ```
+
+   缺什麼就照提示安裝，再登入 `gh auth login`、`codex login`，以及第一次執行 `agy` 時的登入。
+
+2. 啟用本機 hook 並安裝開發相依：
+
+   ```
+   git config core.hooksPath scripts/hooks
+   pip install -e ".[dev]"
+   ```
+
+3. 確認三項檢查全過：
+
+   ```
+   ruff check .
+   ruff format --check .
+   pytest
+   ```
+
+4. 把 `docs/first-task.md` 開成 issue #1，然後照 `docs/runbook.md` 跑第一輪。
+
+## 分支保護
+
+GitHub 的分支保護是否能用在 private repo，取決於帳號方案。能用的話，到 Settings → Branches 對 `main` 設定：必須走 PR、必須通過 `CI / check`。不能用的話，靠 `AGENTS.md` 的紅線加上 `scripts/hooks/pre-push` 這道本機護欄。
+
+## 發版
+
+合併到 `main` 後，由董事長打 tag：
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+`release.yml` 會建置套件並掛到 GitHub Releases。
