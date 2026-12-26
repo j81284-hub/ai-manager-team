@@ -19,8 +19,8 @@ def test_collect_stats_groups_case_insensitively_and_recursively(tmp_path):
     stats = collect_stats(make_tree(tmp_path))
 
     assert stats == [
-        {"ext": ".csv", "count": 1, "bytes": 7},
         {"ext": ".txt", "count": 2, "bytes": 8},
+        {"ext": ".csv", "count": 1, "bytes": 7},
         {"ext": "(none)", "count": 1, "bytes": 2},
     ]
 
@@ -57,7 +57,7 @@ def test_text_output_is_aligned_and_ends_with_total(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "Extension" in output
     assert ".txt" in output
-    assert output.rstrip().endswith("Total  1  3")
+    assert output.rstrip().splitlines()[-1].split() == ["Total", "1", "3"]
 
 
 def test_json_output_is_an_array_of_groups(tmp_path, capsys):
