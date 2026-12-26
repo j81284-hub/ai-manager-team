@@ -1,0 +1,18 @@
+{
+  "codex": {
+    "command": [
+      "codex",
+      "-a", "never",
+      "exec",
+      "--sandbox", "workspace-write",
+      "-m", "gpt-5.6-luna"
+    ]
+  },
+  "agy": {
+    "command": [
+      "agy",
+      "--print-timeout", "25m",
+      "-p"
+    ]
+  }
+}
