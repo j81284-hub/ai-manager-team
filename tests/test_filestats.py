@@ -670,3 +670,160 @@ def test_duplicates_cli_rejects_conflicting_options(tmp_path, conflict):
     assert "--duplicates" in result.stderr
     assert conflict[0] in result.stderr
     assert result.stdout == ""
+
+
+def test_duplicates_text_output_separates_multiple_groups_exactly(tmp_path, capsys):
+    (tmp_path / "first-a").write_bytes(b"aa")
+    (tmp_path / "first-b").write_bytes(b"aa")
+    (tmp_path / "second-a").write_bytes(b"bbbb")
+    (tmp_path / "second-b").write_bytes(b"bbbb")
+    (tmp_path / "second-c").write_bytes(b"bbbb")
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+
+    assert capsys.readouterr().out == (
+        "3 files, 4 bytes each, sha256 81cc5b170186\n"
+        "  second-a\n"
+        "  second-b\n"
+        "  second-c\n"
+        "\n"
+        "2 files, 2 bytes each, sha256 961b6dd3ede3\n"
+        "  first-a\n"
+        "  first-b\n"
+        "\n"
+        "Duplicate groups: 2, wasted bytes: 10\n"
+    )
+
+
+def test_find_duplicates_sorts_equal_waste_by_first_path(tmp_path):
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    for name in ("a-small-a", "a-small-b", "a-small-c"):
+        (nested / name).write_bytes(b"aa")
+    for name in ("z-large-a", "z-large-b"):
+        (tmp_path / name).write_bytes(b"bbbb")
+
+    assert find_duplicates(tmp_path) == [
+        {
+            "bytes": 2,
+            "count": 3,
+            "wasted": 4,
+            "sha256": "961b6dd3ede3cb8ecbaacbd68de040cd78eb2ed5889130cceb4c49268ea4d506",
+            "paths": ["sub/a-small-a", "sub/a-small-b", "sub/a-small-c"],
+        },
+        {
+            "bytes": 4,
+            "count": 2,
+            "wasted": 4,
+            "sha256": "81cc5b17018674b401b42f35ba07bb79e211239c23bffe658da1577e3e646877",
+            "paths": ["z-large-a", "z-large-b"],
+        },
+    ]
+
+
+def test_duplicates_skip_unreadable_file_and_leave_no_group(tmp_path, monkeypatch, capsys):
+    (tmp_path / "good").write_bytes(b"same")
+    (tmp_path / "bad").write_bytes(b"same")
+    original_open = Path.open
+
+    def failing_open(path, *args, **kwargs):
+        if path.name == "bad":
+            raise OSError("permission denied")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing_open)
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Duplicate groups: 0, wasted bytes: 0\n"
+    assert captured.err == "warning: cannot read: bad\n"
+
+
+def test_duplicates_warns_with_posix_nested_path(tmp_path, monkeypatch, capsys):
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    bad = nested / "bad"
+    bad.write_bytes(b"same")
+    (tmp_path / "good").write_bytes(b"same")
+    original_open = Path.open
+
+    def failing_open(path, *args, **kwargs):
+        if path == bad:
+            raise OSError("permission denied")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", failing_open)
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == "warning: cannot read: nested/bad\n"
+
+
+def test_duplicates_human_does_not_change_json_output(tmp_path, capsys):
+    (tmp_path / "a").write_bytes(b"same")
+    (tmp_path / "b").write_bytes(b"same")
+
+    assert main([str(tmp_path), "--duplicates", "--json"]) == 0
+    normal = capsys.readouterr().out
+    assert main([str(tmp_path), "--duplicates", "--json", "--human"]) == 0
+
+    assert capsys.readouterr().out == normal
+
+
+def test_duplicates_json_has_complete_structure(tmp_path, capsys):
+    (tmp_path / "a").write_bytes(b"same")
+    (tmp_path / "b").write_bytes(b"same")
+    (tmp_path / "c").write_bytes(b"same")
+    expected_groups = find_duplicates(tmp_path)
+
+    assert main([str(tmp_path), "--duplicates", "--json"]) == 0
+
+    assert json.loads(capsys.readouterr().out) == {
+        "groups": expected_groups,
+        "total_groups": 1,
+        "total_wasted": 8,
+    }
+
+
+def test_find_duplicates_ignores_file_and_directory_symlinks(tmp_path):
+    target = tmp_path / "target"
+    target.write_bytes(b"same")
+    duplicate = tmp_path / "duplicate"
+    duplicate.write_bytes(b"same")
+    try:
+        (tmp_path / "linked").symlink_to(target)
+        (tmp_path / "linked-dir").symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are unavailable")
+
+    assert find_duplicates(tmp_path) == [
+        {
+            "bytes": 4,
+            "count": 2,
+            "wasted": 4,
+            "sha256": "0967115f2813a3541eaef77de9d9d5773f1c0c04314b0bbfe4ff3b3b1c55b5d5",
+            "paths": ["duplicate", "target"],
+        }
+    ]
+
+
+def test_find_duplicates_rejects_same_invalid_inputs_as_collect_stats(tmp_path):
+    file_path = tmp_path / "file"
+    file_path.write_bytes(b"data")
+    cases = [
+        ({"min_size": -1}, ValueError),
+        ({"exclude": ("",)}, ValueError),
+        ({"directory": tmp_path / "missing"}, FileNotFoundError),
+        ({"directory": file_path}, NotADirectoryError),
+    ]
+
+    for kwargs, expected_type in cases:
+        find_args = {"directory": tmp_path}
+        find_args.update(kwargs)
+        collect_args = {"directory": tmp_path}
+        collect_args.update(kwargs)
+        with pytest.raises(expected_type) as find_error:
+            find_duplicates(**find_args)
+        with pytest.raises(expected_type) as collect_error:
+            collect_stats(**collect_args)
+        assert type(find_error.value) is type(collect_error.value)
