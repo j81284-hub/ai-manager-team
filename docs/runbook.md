@@ -1,5 +1,46 @@
 # Runbook — 一輪怎麼跑
 
+有兩種跑法：用調度腳本一鍵跑完，或照步驟 1 到 6 手動調度。兩種都停在合併之前，合併一律由你來按。
+
+## 一鍵跑一輪（調度腳本）
+
+先確認這一題已經有 issue，而且是你自己開的。然後在 PowerShell：
+
+```
+cd $HOME\ai-manager-team
+.venv\Scripts\python.exe scripts\run_round.py <issue 編號> --author codex --reviewer agy
+```
+
+`--author` 和 `--reviewer` 可以對調。腳本會依序做完這些事，中間不用你操作：
+
+1. 更新 `main`，開分支 `task/<編號>-<簡述>`。
+2. 啟動 author。author 只改檔案，並把 PR 內文寫到 `.round/`。
+3. 自動排版，跑本機三項檢查。沒過就把結果交回 author 修，最多 2 次。
+4. commit、push、開 PR，等 CI 綠燈。
+5. 啟動 reviewer。reviewer 只讀，把意見寫到 `.round/review.md`，腳本貼到 PR 上。
+6. 有「必改」就交回 author 回覆與修正，再審一次，最多 2 輪。
+
+最後一行會是其中一種：
+
+- `DONE`：PR 可以合併了，後面附 PR 連結。你看過再按 Squash and merge。
+- `STOPPED`：腳本停下來了，後面會寫原因。什麼都沒有被合併。
+
+`STOPPED` 之後想放棄這次嘗試、回到乾淨的 `main`，執行：
+
+```
+.venv\Scripts\python.exe scripts\run_round.py --reset
+```
+
+幾個要知道的地方：
+
+- 所有 git 和 GitHub 操作都由腳本用你的身分執行，代理不需要連網，也碰不到你的登入憑證。
+- 腳本只接受你自己開的 issue。公開 repo 上別人開的 issue 不會被當成任務。
+- 代理動到 `AGENTS.md`、`.github/`、`scripts/` 這些受保護的檔案，或 reviewer 改了任何檔案，腳本會直接中止。
+- 每一輪的中間產物都在 `.round/` 資料夾：`report.md` 是 author 的回報，`review.md` 是審查意見，`checks.txt` 是檢查輸出。這個資料夾不會被推上 GitHub。
+- 兩個代理的啟動指令寫在 `scripts/agents.json`，要換模型或調參數改那裡。
+
+## 手動調度
+
 第一階段由你手動調度。每一輪大約 15 到 30 分鐘。
 
 ## 開始前

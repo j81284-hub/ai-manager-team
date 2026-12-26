@@ -29,6 +29,9 @@ Git repo + CI               共享狀態、驗收關卡
 | `.github/workflows/release.yml` | CD：打 `v*` tag 時建置並發佈到 GitHub Releases |
 | `.github/ISSUE_TEMPLATE/task.md` | 任務規格模板 |
 | `.github/pull_request_template.md` | PR 模板 |
+| `scripts/run_round.py` | 調度腳本：一個指令跑完一輪（author → 檢查 → PR → reviewer），停在合併之前 |
+| `scripts/agents.json` | 兩個代理的啟動指令與模型 |
+| `scripts/prompts/` | 調度腳本交給代理的指示檔 |
 | `scripts/check-env.ps1` | 檢查 Windows 上需要的工具是否裝好 |
 | `scripts/hooks/pre-push` | 本機擋下直接 push 到 `main` |
 

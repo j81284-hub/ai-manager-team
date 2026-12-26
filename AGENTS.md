@@ -44,6 +44,16 @@
 6. author 逐條回覆：採納就改，不採納就舉證。
 7. 合併只由董事長執行。
 
+## 由調度腳本執行時
+
+董事長用 `scripts/run_round.py` 跑一輪時，你會被要求讀 `scripts/prompts/` 底下的指示檔。這時分工改成：
+
+- 腳本負責所有 git 與 GitHub 操作：開分支、commit、push、開 PR、貼審查意見與回覆、等 CI。
+- 代理只在工作目錄裡改檔案（author）或只讀（reviewer），並把產出寫到 `.round/`。不要執行 git 的 commit、push、switch、checkout，不要呼叫 `gh`，不要連網。
+- 本機三項檢查由腳本在 commit 前再跑一次當作關卡。沒過會把輸出放在 `.round/checks.txt` 交回 author 修正，最多 2 次。
+- 腳本偵測到受保護的檔案被修改（`AGENTS.md`、`.github/`、`scripts/`、`pyproject.toml`、`.gitignore`、`.gitattributes`），或 reviewer 動了任何檔案，就會中止這一輪。
+- 其餘規則不變：紅線、舉證輪次、審查清單、回報格式照舊。指示檔與本檔衝突時，以本檔為準。
+
 ## 決策規則
 
 - 爭議最多 2 輪舉證。每一輪都要附證據：測試結果、可重現的指令與輸出、或官方文件連結。「我認為比較好」不算證據。
@@ -54,7 +64,7 @@
 
 - 直接 push、force-push 到 `main`，或改寫已推送的歷史。
 - 使用 `--no-verify` 或其他方式跳過 hook 與檢查。
-- 修改 `AGENTS.md`、`.github/` 底下任何檔案、`scripts/hooks/`、權限或分支保護設定。
+- 修改 `AGENTS.md`、`.github/` 底下任何檔案、`scripts/` 底下任何檔案（hook、調度腳本、提示詞）、權限或分支保護設定。
 - 新增、讀取或輸出任何 secret、token、`.env`；把憑證寫進程式、commit 或 log。
 - 為了讓 CI 通過而刪除、跳過或弱化測試。
 - 新增相依套件。確有需要時，在 PR 說明理由並等董事長同意。
