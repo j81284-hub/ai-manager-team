@@ -83,5 +83,5 @@ git push origin v0.1.0
 統計資料夾內各副檔名的檔案數量與總大小：
 
 ```powershell
-python -m teamlab.filestats <資料夾路徑> [--json] [--top N]
+python -m teamlab.filestats <資料夾路徑> [--json] [--top N] [--min-size BYTES]
 ```

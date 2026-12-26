@@ -133,3 +133,94 @@ def test_collect_stats_rejects_missing_path_and_regular_file(tmp_path):
     file_path.write_bytes(b"data")
     with pytest.raises(NotADirectoryError):
         collect_stats(file_path)
+
+
+def test_collect_stats_filters_by_min_size_boundary(tmp_path):
+    (tmp_path / "empty.bin").write_bytes(b"")
+    (tmp_path / "below.txt").write_bytes(b"1234")
+    (tmp_path / "equal.txt").write_bytes(b"12345")
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / "above.csv").write_bytes(b"123456")
+
+    assert collect_stats(tmp_path, min_size=5) == [
+        {"ext": ".csv", "count": 1, "bytes": 6},
+        {"ext": ".txt", "count": 1, "bytes": 5},
+    ]
+    assert collect_stats(tmp_path, min_size=0) == collect_stats(tmp_path)
+
+
+def test_collect_stats_rejects_negative_min_size(tmp_path):
+    with pytest.raises(ValueError, match="non-negative integer"):
+        collect_stats(tmp_path, min_size=-1)
+
+
+def test_cli_min_size_zero_matches_default(tmp_path, capsys):
+    (tmp_path / "empty").write_bytes(b"")
+    (tmp_path / "a.txt").write_bytes(b"123")
+
+    assert main([str(tmp_path)]) == 0
+    default_text = capsys.readouterr().out
+    assert main([str(tmp_path), "--min-size", "0"]) == 0
+    zero_text = capsys.readouterr().out
+    assert zero_text == default_text
+
+    assert main([str(tmp_path), "--json"]) == 0
+    default_json = capsys.readouterr().out
+    assert main([str(tmp_path), "--json", "--min-size", "0"]) == 0
+    zero_json = capsys.readouterr().out
+    assert zero_json == default_json
+
+
+def test_cli_min_size_filters_before_total_sort_and_top(tmp_path, capsys):
+    for index in range(5):
+        (tmp_path / f"small-{index}.small").write_bytes(b"12")
+    (tmp_path / "boundary-below.tiny").write_bytes(b"1234")
+    (tmp_path / "mid.mid").write_bytes(b"12345")
+    (tmp_path / "big.big").write_bytes(b"123456")
+
+    assert main([str(tmp_path), "--min-size", "5"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert lines[2].split() == [".big", "1", "6"]
+    assert lines[3].split() == [".mid", "1", "5"]
+    assert lines[4].split() == ["Total", "2", "11"]
+
+    assert main([str(tmp_path), "--min-size", "5", "--top", "1", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"ext": ".big", "count": 1, "bytes": 6},
+        {"ext": "(other)", "count": 1, "bytes": 5},
+    ]
+
+
+def test_cli_min_size_empty_after_filtering(tmp_path, capsys):
+    (tmp_path / "a.txt").write_bytes(b"123")
+
+    assert main([str(tmp_path), "--min-size", "4"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert len(lines) == 3
+    assert lines[0].split() == ["Extension", "Count", "Bytes"]
+    assert lines[-1].split() == ["Total", "0", "0"]
+
+    assert main([str(tmp_path), "--min-size", "4", "--json"]) == 0
+    assert capsys.readouterr().out.strip() == "[]"
+
+
+@pytest.mark.parametrize(
+    ("bad_value", "expected_message"),
+    [
+        ("-1", "non-negative integer"),
+        ("abc", "invalid"),
+        ("1.5", "invalid"),
+    ],
+)
+def test_cli_min_size_rejects_invalid_values(tmp_path, bad_value, expected_message):
+    result = subprocess.run(
+        [sys.executable, "-m", "teamlab.filestats", str(tmp_path), "--min-size", bad_value],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert expected_message in result.stderr
