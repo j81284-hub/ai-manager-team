@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from teamlab.filestats import apply_top, collect_stats, main
+from teamlab.filestats import apply_top, collect_stats, main, sort_stats
 
 
 def make_tree(tmp_path):
@@ -282,3 +282,189 @@ def test_cli_min_size_rejects_invalid_values(tmp_path, bad_value, expected_messa
     assert result.returncode == 2
     assert result.stdout == ""
     assert expected_message in result.stderr
+
+
+def make_sort_tree(tmp_path):
+    # .big: 1 file, 20 bytes
+    (tmp_path / "one.big").write_bytes(b"x" * 20)
+    # .b: 2 files, 12 bytes (same count as .a, larger bytes than .a)
+    (tmp_path / "b1.b").write_bytes(b"x" * 6)
+    (tmp_path / "b2.b").write_bytes(b"x" * 6)
+    # .a: 2 files, 4 bytes (same count as .b, smaller bytes than .b)
+    (tmp_path / "a1.a").write_bytes(b"x" * 2)
+    (tmp_path / "a2.a").write_bytes(b"x" * 2)
+    # .many: 3 files, 3 bytes (highest count, smallest bytes)
+    (tmp_path / "m1.many").write_bytes(b"x")
+    (tmp_path / "m2.many").write_bytes(b"x")
+    (tmp_path / "m3.many").write_bytes(b"x")
+    return tmp_path
+
+
+def test_sort_stats_modes_and_immutability(tmp_path):
+    stats = collect_stats(make_sort_tree(tmp_path))
+    original = list(stats)
+
+    # collect_stats order remains bytes descending, tie by ext ascending
+    assert stats == [
+        {"ext": ".big", "count": 1, "bytes": 20},
+        {"ext": ".b", "count": 2, "bytes": 12},
+        {"ext": ".a", "count": 2, "bytes": 4},
+        {"ext": ".many", "count": 3, "bytes": 3},
+    ]
+
+    by_default = sort_stats(stats)
+    assert by_default == stats
+    assert by_default is not stats
+
+    by_count = sort_stats(stats, key="count")
+    assert by_count is not stats
+    assert by_count == [
+        {"ext": ".many", "count": 3, "bytes": 3},
+        {"ext": ".a", "count": 2, "bytes": 4},
+        {"ext": ".b", "count": 2, "bytes": 12},
+        {"ext": ".big", "count": 1, "bytes": 20},
+    ]
+
+    by_ext = sort_stats(stats, key="ext")
+    assert by_ext is not stats
+    assert by_ext == [
+        {"ext": ".a", "count": 2, "bytes": 4},
+        {"ext": ".b", "count": 2, "bytes": 12},
+        {"ext": ".big", "count": 1, "bytes": 20},
+        {"ext": ".many", "count": 3, "bytes": 3},
+    ]
+
+    # Input list is never mutated
+    assert stats == original
+
+    # Tie-breaker for size sort: equal bytes ordered by ext ascending
+    tie_dir = tmp_path / "size_ties"
+    tie_dir.mkdir()
+    (tie_dir / "z.z").write_bytes(b"1234")
+    (tie_dir / "a.a").write_bytes(b"1234")
+    tie_stats = [{"ext": ".z", "count": 1, "bytes": 4}, {"ext": ".a", "count": 1, "bytes": 4}]
+    assert sort_stats(tie_stats, key="size") == [
+        {"ext": ".a", "count": 1, "bytes": 4},
+        {"ext": ".z", "count": 1, "bytes": 4},
+    ]
+    assert collect_stats(tie_dir) == [
+        {"ext": ".a", "count": 1, "bytes": 4},
+        {"ext": ".z", "count": 1, "bytes": 4},
+    ]
+
+
+@pytest.mark.parametrize("bad_key", ["name", "SIZE", "", "bytes"])
+def test_sort_stats_rejects_invalid_key(tmp_path, bad_key):
+    stats = collect_stats(make_sort_tree(tmp_path))
+
+    with pytest.raises(ValueError, match="sort key must be one of"):
+        sort_stats(stats, key=bad_key)
+
+
+def test_cli_sort_default_matches_explicit_size(tmp_path, capsys):
+    root = make_sort_tree(tmp_path)
+
+    assert main([str(root)]) == 0
+    default_text = capsys.readouterr().out
+    assert main([str(root), "--sort", "size"]) == 0
+    size_text = capsys.readouterr().out
+    assert size_text == default_text
+
+    assert main([str(root), "--json"]) == 0
+    default_json = capsys.readouterr().out
+    assert main([str(root), "--json", "--sort", "size"]) == 0
+    size_json = capsys.readouterr().out
+    assert size_json == default_json
+
+
+def test_cli_sort_size_ties_by_ext(tmp_path, capsys):
+    (tmp_path / "f.zeta").write_bytes(b"1234")
+    (tmp_path / "f.alpha").write_bytes(b"1234")
+    (tmp_path / "f.big").write_bytes(b"123456")
+
+    assert main([str(tmp_path), "--sort", "size", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"ext": ".big", "count": 1, "bytes": 6},
+        {"ext": ".alpha", "count": 1, "bytes": 4},
+        {"ext": ".zeta", "count": 1, "bytes": 4},
+    ]
+
+
+def test_cli_sort_count_ties_by_ext_even_when_bytes_differ(tmp_path, capsys):
+    # .a has 2 files / 4 bytes; .b has 2 files / 12 bytes -> .a must come before .b
+    root = make_sort_tree(tmp_path)
+
+    assert main([str(root), "--sort", "count", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == [
+        {"ext": ".many", "count": 3, "bytes": 3},
+        {"ext": ".a", "count": 2, "bytes": 4},
+        {"ext": ".b", "count": 2, "bytes": 12},
+        {"ext": ".big", "count": 1, "bytes": 20},
+    ]
+
+    assert main([str(root), "--sort", "count"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert [line.split()[0] for line in lines[2:-1]] == [item["ext"] for item in data]
+    assert lines[-1].split() == ["Total", "8", "39"]
+
+
+def test_cli_sort_ext_and_total_row_last(tmp_path, capsys):
+    root = make_sort_tree(tmp_path)
+    (root / "README").write_bytes(b"12")
+
+    assert main([str(root), "--sort", "ext", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [item["ext"] for item in data] == ["(none)", ".a", ".b", ".big", ".many"]
+
+    assert main([str(root), "--sort", "ext"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert [line.split()[0] for line in lines[2:-1]] == [item["ext"] for item in data]
+    assert lines[-1].split() == ["Total", "9", "41"]
+
+
+def test_cli_sort_count_top_one_picks_most_frequent_and_other_is_last(tmp_path, capsys):
+    root = make_sort_tree(tmp_path)
+
+    assert main([str(root), "--sort", "count", "--top", "1", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == [
+        {"ext": ".many", "count": 3, "bytes": 3},
+        {"ext": "(other)", "count": 5, "bytes": 36},
+    ]
+
+    assert main([str(root), "--sort", "count", "--top", "1"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert [line.split()[0] for line in lines[2:-1]] == [".many", "(other)"]
+    assert lines[-1].split() == ["Total", "8", "39"]
+
+
+def test_cli_sort_ext_top_keeps_other_last(tmp_path, capsys):
+    root = make_sort_tree(tmp_path)
+
+    assert main([str(root), "--sort", "ext", "--top", "2", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == [
+        {"ext": ".a", "count": 2, "bytes": 4},
+        {"ext": ".b", "count": 2, "bytes": 12},
+        {"ext": "(other)", "count": 4, "bytes": 23},
+    ]
+
+    assert main([str(root), "--sort", "ext", "--top", "2"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert [line.split()[0] for line in lines[2:-1]] == [".a", ".b", "(other)"]
+    assert lines[-1].split() == ["Total", "8", "39"]
+
+
+@pytest.mark.parametrize("bad_value", ["name", "SIZE", ""])
+def test_cli_sort_rejects_invalid_values(tmp_path, bad_value):
+    result = subprocess.run(
+        [sys.executable, "-m", "teamlab.filestats", str(tmp_path), "--sort", bad_value],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "invalid choice" in result.stderr
