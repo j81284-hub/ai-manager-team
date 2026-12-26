@@ -65,6 +65,20 @@ def collect_stats(
     ]
 
 
+SORT_KEYS = ("size", "count", "ext")
+
+
+def sort_stats(stats: list[FileStat], key: str = "size") -> list[FileStat]:
+    """Return a new list of statistics sorted by size, count, or extension."""
+    if key == "size":
+        return sorted(stats, key=lambda item: (-item["bytes"], item["ext"]))
+    if key == "count":
+        return sorted(stats, key=lambda item: (-item["count"], item["ext"]))
+    if key == "ext":
+        return sorted(stats, key=lambda item: item["ext"])
+    raise ValueError(f"sort key must be one of {', '.join(SORT_KEYS)}")
+
+
 def apply_top(stats: list[FileStat], top: int | None) -> list[FileStat]:
     """Keep the largest ``top`` groups and combine the remainder."""
     if top is not None and top < 1:
@@ -131,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=_positive_int)
     parser.add_argument("--min-size", type=_non_negative_int, default=0)
     parser.add_argument("--exclude", type=_exclude_extension, action="append", default=[])
+    parser.add_argument("--sort", choices=SORT_KEYS, default="size")
     args = parser.parse_args(argv)
 
     if not args.directory.exists():
@@ -141,7 +156,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     stats = apply_top(
-        collect_stats(args.directory, min_size=args.min_size, exclude=args.exclude), args.top
+        sort_stats(
+            collect_stats(args.directory, min_size=args.min_size, exclude=args.exclude),
+            key=args.sort,
+        ),
+        args.top,
     )
     if args.as_json:
         print(json.dumps(stats, ensure_ascii=False))
