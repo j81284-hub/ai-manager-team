@@ -142,3 +142,20 @@ def test_script_checks_markdown_states_the_finding():
     assert "No existing test lines" in script_checks_markdown([])
     text = script_checks_markdown(["tests/test_x.py: assert a == 1"])
     assert "tests/test_x.py: assert a == 1" in text
+
+
+def test_expand_command_replaces_python_placeholder():
+    import sys
+
+    assert run_round.expand_command(["{python}", "x.py"]) == [sys.executable, "x.py"]
+    assert run_round.expand_command(["codex", "-m", "{python}x"]) == ["codex", "-m", "{python}x"]
+
+
+def test_drill_agent_is_never_a_default_role():
+    import json
+    from pathlib import Path
+
+    raw = json.loads((Path(run_round.ROOT) / "scripts" / "agents.json").read_text("utf-8"))
+    agents, roles = run_round.split_config(raw)
+    assert "drill-stuck" in agents
+    assert "drill-stuck" not in roles.values()

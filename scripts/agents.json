@@ -30,6 +30,12 @@
         "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(.venv/Scripts/python.exe *),Bash(./.venv/Scripts/python.exe *)",
         "-p"
       ]
+    },
+    "drill-stuck": {
+      "command": [
+        "{python}",
+        "scripts/drill/stuck_author.py"
+      ]
     }
   }
 }
