@@ -24,6 +24,7 @@ Git repo + CI               共享狀態、驗收關卡
 | `docs/runbook.md` | 一輪怎麼跑，含可直接貼給代理的提示詞 |
 | `docs/first-task.md` | 第一題的規格，照著開成 issue #1 |
 | `docs/decisions/` | 爭議裁決紀錄 |
+| `docs/retros/` | 每一輪的回顧紀錄 |
 | `.github/workflows/ci.yml` | CI：lint、格式、測試 |
 | `.github/workflows/release.yml` | CD：打 `v*` tag 時建置並發佈到 GitHub Releases |
 | `.github/ISSUE_TEMPLATE/task.md` | 任務規格模板 |

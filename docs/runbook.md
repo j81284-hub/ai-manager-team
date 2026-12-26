@@ -16,9 +16,13 @@
 先讀 AGENTS.md。你是本輪的 author。
 任務是 issue #<編號>，規格在 <issue 連結或 docs/first-task.md>。
 從 main 開分支 task/<編號>-<簡述>，實作並補測試。
-本機跑 ruff check .、ruff format --check .、pytest，全過後 push 分支並用 gh 開 PR，PR 依模板填寫。
+本機跑 ruff check .、ruff format --check .、pytest，全過後 push 分支並用 gh 開 PR。
+本機檢查跑不起來就停手回報，不要 push，也不要改靠 CI。
+PR 內文保留模板的每個區段並填寫，沒有內容就寫「無」。
 碰到 AGENTS.md 的紅線就停手回報。最後用 AGENTS.md 的回報格式回報。
 ```
+
+如果 author 回報本機檢查跑不起來，由你在自己的 PowerShell 代跑（見文末「Windows 環境備註」），再把結果告訴它。
 
 ## 步驟 2：等 CI
 
@@ -31,17 +35,23 @@
 ```
 先讀 AGENTS.md。你是本輪的 reviewer，不是 author。
 請審查 PR #<編號>：對照 issue #<編號> 的驗收條件與 AGENTS.md 的審查清單。
-只讀不改。每條意見標明等級（必改 / 建議 / 提問）並附證據。
-用 gh pr review 把意見留在 PR 上，最後用回報格式回報。
+只讀不改，不要切換分支、不要修改任何檔案。每條意見標明等級（必改 / 建議 / 提問）並附證據。
+用 gh pr review <編號> --comment 把意見留在 PR 上（共用同一個 GitHub 帳號，不能 approve 或 request changes）。
+最後用 AGENTS.md 的回報格式回報。
 ```
+
+reviewer 如果提出「提問」，由你先裁示，再把裁示寫進步驟 4 的提示詞。
 
 ## 步驟 4：author 回應（最多 2 輪）
 
 把 reviewer 的意見交給 author：
 
 ```
-reviewer 已在 PR #<編號> 留下意見。逐條回覆：採納就修改並 push，不採納就附證據說明。
-這是第 <1 或 2> 輪。
+reviewer 已在 PR #<編號> 留下意見，這是第 <1 或 2> 輪（共 2 輪）。
+用 gh pr view <編號> --comments 讀取後逐條回覆：必改項目要修；建議項目採納就改，不採納就附證據說明，不要做規格以外的擴充。
+董事長對提問的裁示：<逐條寫上，沒有就寫「無」>。
+push 前先跑本機三項檢查，跑不起來就停手回報。
+修改後 push 到同一分支，用 gh pr comment <編號> 把逐條回覆留在 PR 上，最後用 AGENTS.md 的回報格式回報。
 ```
 
 兩輪後還有歧見，請雙方各寫 3 行摘要，由你裁決，並在 `docs/decisions/` 記一筆。
@@ -53,7 +63,7 @@ reviewer 已在 PR #<編號> 留下意見。逐條回覆：採納就修改並 pu
 
 ## 步驟 6：回顧（2 分鐘）
 
-記下這一輪卡在哪裡。同樣的問題出現兩次，就把對應規則補進 `AGENTS.md`（這個檔只有你能改）。
+記下這一輪卡在哪裡，在 `docs/retros/` 新增一個檔案。同樣的問題出現兩次，就把對應規則補進 `AGENTS.md`（這個檔只有你能改）。
 
 ## 什麼時候進下一階段
 
@@ -62,3 +72,19 @@ reviewer 已在 PR #<編號> 留下意見。逐條回覆：採納就修改並 pu
 - 你不需要中途介入修正流程。
 - CI 第一次就綠燈的比例過半。
 - reviewer 的「必改」意見大多確實成立。
+
+## Windows 環境備註
+
+- **新開的 PowerShell 可能停在 `C:\WINDOWS\system32`**：先 `cd $HOME\ai-manager-team` 再做事。
+- **提示詞要貼在代理的介面裡**：提示字元還是 `PS C:\...>` 時是在 PowerShell，要先輸入 `codex` 或 `agy` 進到代理的介面。
+- **Codex 出現「model is not supported when using Codex with a ChatGPT account」**：輸入 `/model`，換成清單裡帳號可用的模型。
+- **Codex 回報找不到 Python**：Codex 在 Windows 用權限較低的沙盒帳號執行指令，看不到裝在個人資料夾（`C:\Users\<你>\AppData\...`）的 Python。修好之前由你代跑：
+
+  ```
+  python -m ruff check .
+  python -m ruff format --check .
+  python -m pytest
+  ```
+
+  只有排版沒過時，執行 `python -m ruff format .` 讓它自動排好，再告訴 author 檔案被你排版過。
+- **symlink 測試在 Windows 會跳過**：屬正常現象，由 Linux CI 把關。
