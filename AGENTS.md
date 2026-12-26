@@ -9,9 +9,13 @@
 | 董事長 (chairman) | 人類 | 定方向、裁決爭議、合併 PR、處理紅線事項 |
 | 作者 (author) | 本輪指定的代理 | 依 issue 規格實作、開 PR |
 | 審查 (reviewer) | 本輪指定的另一個代理 | 審查 PR、提出有證據的意見 |
+| 升級接手 (escalation) | 較高階的模型 | author 修兩次仍過不了本機檢查時接手；兩輪舉證後仍有必改時，給董事長裁決建議 |
+| 驗證 (verifier) | 較高階的模型 | 審查通過後、合併前，獨立驗證並向董事長報告 |
 
-- 每一輪由董事長指定 author 與 reviewer，下一輪對調。
-- reviewer 不得審查自己寫的 PR。
+- 預設分工寫在 `scripts/agents.json` 的 `roles`。董事長可以在啟動某一輪時改派 author 與 reviewer。
+- 分工的原則：用量最大的實作交給成本低的模型，由檢查與審查把關；較高階的模型只用在規格、卡住時的接手、以及合併前的驗證。
+- reviewer 不得審查自己寫的 PR。verifier 不得驗證自己參與撰寫的 PR：發生升級接手的那一輪不做獨立驗證，改由董事長加強檢視。
+- escalation 與 verifier 是選用角色。擔任的代理沒有安裝時，調度腳本會跳過這兩個步驟。
 - 所有代理共用董事長的 GitHub 帳號。GitHub 不允許對自己帳號開的 PR 核准或要求修改，所以審查意見一律用 `gh pr review <編號> --comment` 留言，author 的回覆用 `gh pr comment <編號>`。
 - 之後加入的 CEO（立案、驗收）與第二視角（獨立審視）也適用本檔。
 
@@ -35,7 +39,7 @@
    .venv\Scripts\python.exe -m pytest
    ```
 
-   如果你在沙盒內執行，pytest 因為寫不進使用者的暫存資料夾而出現 `PermissionError`，就改用 `.venv\Scripts\python.exe -m pytest --basetemp=.pytest_tmp`。`.pytest_tmp` 只給沙盒內的代理使用；不在沙盒內的代理不要加這個參數，也不要使用、修改或刪除這個資料夾。
+   pytest 先照上面的指令跑，不要加任何額外參數。只有在出現「寫不進使用者暫存資料夾」的 `PermissionError` 時，才改用 `.venv\Scripts\python.exe -m pytest --basetemp=.pytest_tmp`。目前只有 Codex 在沙盒內執行，會遇到這個情況。Antigravity 與 Claude Code 不要加 `--basetemp`，也不要使用、修改或刪除 `.pytest_tmp` 資料夾：它屬於沙盒帳號，其他帳號進不去。
 
    任何一項在本機跑不起來（例如找不到 Python、ruff 或 pytest），就停手回報，不要 push，也不得用 CI 的結果代替本機檢查。董事長可以代跑並把結果告知 author，之後才繼續。
 
@@ -50,7 +54,9 @@
 
 - 腳本負責所有 git 與 GitHub 操作：開分支、commit、push、開 PR、貼審查意見與回覆、等 CI。
 - 代理只在工作目錄裡改檔案（author）或只讀（reviewer），並把產出寫到 `.round/`。不要執行 git 的 commit、push、switch、checkout，不要呼叫 `gh`，不要連網。
-- 本機三項檢查由腳本在 commit 前再跑一次當作關卡。沒過會把輸出放在 `.round/checks.txt` 交回 author 修正，最多 2 次。
+- 本機三項檢查由腳本在 commit 前再跑一次當作關卡。沒過會把輸出放在 `.round/checks.txt` 交回 author 修正，最多 2 次。2 次後仍沒過，交給 escalation 角色接手，同樣最多修 2 次。
+- 審查通過後，腳本會檢查既有測試有沒有被刪改，再由 verifier 做合併前驗證，結果貼在 PR 上。
+- 兩輪舉證後仍有必改時，escalation 角色把爭點與查證結果整理成裁決建議貼在 PR 上。裁決權仍在董事長。
 - 腳本偵測到受保護的檔案被修改（`AGENTS.md`、`.github/`、`scripts/`、`pyproject.toml`、`.gitignore`、`.gitattributes`），或 reviewer 動了任何檔案，就會中止這一輪。
 - 其餘規則不變：紅線、舉證輪次、審查清單、回報格式照舊。指示檔與本檔衝突時，以本檔為準。
 

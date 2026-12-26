@@ -8,22 +8,38 @@
 
 ```
 cd $HOME\ai-manager-team
-.venv\Scripts\python.exe scripts\run_round.py <issue 編號> --author codex --reviewer agy
+.venv\Scripts\python.exe scripts\run_round.py <issue 編號>
 ```
 
-`--author` 和 `--reviewer` 可以對調。腳本會依序做完這些事，中間不用你操作：
+誰寫、誰審、誰在卡住時接手、誰做合併前驗證，寫在 `scripts/agents.json` 的 `roles`。預設是 Codex 寫、Antigravity 審、Claude 負責接手與驗證。想臨時改派，加上 `--author agy --reviewer codex`。
+
+腳本會依序做完這些事，中間不用你操作：
 
 1. 更新 `main`，開分支 `task/<編號>-<簡述>`。
 2. 啟動 author。author 只改檔案，並把 PR 內文寫到 `.round/`。
-3. 自動排版，跑本機三項檢查。沒過就把結果交回 author 修，最多 2 次。
+3. 自動排版，跑本機三項檢查。沒過就把結果交回 author 修，最多 2 次。還是沒過，升級給 escalation 角色接手，同樣最多修 2 次。
 4. commit、push、開 PR，等 CI 綠燈。
 5. 啟動 reviewer。reviewer 只讀，把意見寫到 `.round/review.md`，腳本貼到 PR 上。
-6. 有「必改」就交回 author 回覆與修正，再審一次，最多 2 輪。
+6. 有「必改」就交回 author 回覆與修正，再審一次，最多 2 輪。兩輪後仍有必改，escalation 角色會把裁決建議貼在 PR 上，然後腳本停下來等你裁決。
+7. 審查通過後，腳本檢查既有測試有沒有被刪改，再由 verifier 做合併前驗證，結果貼在 PR 上。
 
 最後一行會是其中一種：
 
 - `DONE`：PR 可以合併了，後面附 PR 連結。你看過再按 Squash and merge。
+- `DONE WITH CONCERNS`：審查過了，但驗證有話要說，或這一輪發生過升級接手而沒有獨立驗證。先讀 PR 上的驗證說明再決定。
 - `STOPPED`：腳本停下來了，後面會寫原因。什麼都沒有被合併。
+
+### 升級與驗證需要 Claude Code
+
+escalation 和 verifier 預設由 Claude Code 擔任。沒有安裝的話腳本照樣能跑，只是會跳過這兩個步驟，開頭會顯示 `escalation=none verifier=none`。
+
+安裝（Windows PowerShell）：
+
+```
+winget install Anthropic.ClaudeCode
+```
+
+裝完重開 PowerShell，執行一次 `claude` 依畫面指示登入，再用 `claude --version` 確認。Claude Code 需要付費方案的帳號。
 
 `STOPPED` 之後想放棄這次嘗試、回到乾淨的 `main`，執行：
 

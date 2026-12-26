@@ -4,9 +4,13 @@ from run_round import (
     RoundError,
     changed_paths,
     parse_verdict,
+    parse_verify,
     pr_number_from_url,
     protected_changes,
+    removed_test_lines,
+    script_checks_markdown,
     slugify,
+    split_config,
     summarize_checks,
 )
 
@@ -80,8 +84,61 @@ def test_summarize_checks(rows, expected):
     assert summarize_checks(rows) == expected
 
 
-def test_main_requires_issue_and_agents_unless_reset(capsys):
+def test_main_requires_an_issue_unless_reset(capsys):
     with pytest.raises(SystemExit) as excinfo:
         run_round.main(["--author", "codex"])
     assert excinfo.value.code == 2
     assert "required" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("VERIFY: pass\n\nfine", "pass"), ("verify: Concerns\n- stale docstring", "concerns")],
+)
+def test_parse_verify_reads_first_line(text, expected):
+    assert parse_verify(text) == expected
+
+
+def test_parse_verify_rejects_a_verdict_marker():
+    with pytest.raises(RoundError):
+        parse_verify("VERDICT: clean")
+
+
+def test_split_config_accepts_new_and_old_layouts():
+    new = {"roles": {"author": "codex"}, "agents": {"codex": {"command": ["codex"]}}}
+    assert split_config(new) == ({"codex": {"command": ["codex"]}}, {"author": "codex"})
+    old = {"codex": {"command": ["codex"]}}
+    assert split_config(old) == (old, {})
+
+
+DIFF = """\
+diff --git a/src/teamlab/filestats.py b/src/teamlab/filestats.py
+--- a/src/teamlab/filestats.py
++++ b/src/teamlab/filestats.py
+@@ -1,3 +1,3 @@
+-    return old_value
++    return new_value
+diff --git a/tests/test_filestats.py b/tests/test_filestats.py
+--- a/tests/test_filestats.py
++++ b/tests/test_filestats.py
+@@ -1,8 +1,8 @@
+-from teamlab.filestats import collect_stats
++from teamlab.filestats import collect_stats, sort_stats
+-
+-# an old comment
+-    assert result == 3
++    assert result >= 3
++def test_new():
++    assert True
+"""
+
+
+def test_removed_test_lines_reports_only_real_test_changes():
+    assert removed_test_lines(DIFF) == ["tests/test_filestats.py: assert result == 3"]
+    assert removed_test_lines("") == []
+
+
+def test_script_checks_markdown_states_the_finding():
+    assert "No existing test lines" in script_checks_markdown([])
+    text = script_checks_markdown(["tests/test_x.py: assert a == 1"])
+    assert "tests/test_x.py: assert a == 1" in text
