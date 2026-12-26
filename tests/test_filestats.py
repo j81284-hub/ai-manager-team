@@ -696,25 +696,27 @@ def test_duplicates_text_output_separates_multiple_groups_exactly(tmp_path, caps
 
 
 def test_find_duplicates_sorts_equal_waste_by_first_path(tmp_path):
-    for name in ("z-small-a", "z-small-b", "z-small-c"):
-        (tmp_path / name).write_bytes(b"aa")
-    for name in ("a-large-a", "a-large-b"):
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    for name in ("a-small-a", "a-small-b", "a-small-c"):
+        (nested / name).write_bytes(b"aa")
+    for name in ("z-large-a", "z-large-b"):
         (tmp_path / name).write_bytes(b"bbbb")
 
     assert find_duplicates(tmp_path) == [
-        {
-            "bytes": 4,
-            "count": 2,
-            "wasted": 4,
-            "sha256": "81cc5b17018674b401b42f35ba07bb79e211239c23bffe658da1577e3e646877",
-            "paths": ["a-large-a", "a-large-b"],
-        },
         {
             "bytes": 2,
             "count": 3,
             "wasted": 4,
             "sha256": "961b6dd3ede3cb8ecbaacbd68de040cd78eb2ed5889130cceb4c49268ea4d506",
-            "paths": ["z-small-a", "z-small-b", "z-small-c"],
+            "paths": ["sub/a-small-a", "sub/a-small-b", "sub/a-small-c"],
+        },
+        {
+            "bytes": 4,
+            "count": 2,
+            "wasted": 4,
+            "sha256": "81cc5b17018674b401b42f35ba07bb79e211239c23bffe658da1577e3e646877",
+            "paths": ["z-large-a", "z-large-b"],
         },
     ]
 
@@ -771,6 +773,7 @@ def test_duplicates_human_does_not_change_json_output(tmp_path, capsys):
 def test_duplicates_json_has_complete_structure(tmp_path, capsys):
     (tmp_path / "a").write_bytes(b"same")
     (tmp_path / "b").write_bytes(b"same")
+    (tmp_path / "c").write_bytes(b"same")
     expected_groups = find_duplicates(tmp_path)
 
     assert main([str(tmp_path), "--duplicates", "--json"]) == 0
@@ -778,7 +781,7 @@ def test_duplicates_json_has_complete_structure(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {
         "groups": expected_groups,
         "total_groups": 1,
-        "total_wasted": 4,
+        "total_wasted": 8,
     }
 
 
