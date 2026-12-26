@@ -86,11 +86,13 @@ git push origin v0.1.0
 統計資料夾內各副檔名的檔案數量與總大小：
 
 ```powershell
-python -m teamlab.filestats <資料夾路徑> [--json] [--top N] [--min-size BYTES] [--exclude EXT]... [--sort {size,count,ext}] [--human]
+python -m teamlab.filestats <資料夾路徑> [--json] [--top N] [--min-size BYTES] [--exclude EXT]... [--ext EXT]... [--sort {size,count,ext}] [--human]
 ```
+
+`--ext` 只統計指定的副檔名，`--exclude` 則是排除；兩者都可以重複給多次，也可以併用，同一個副檔名兩邊都有時以排除為準。`txt`、`.txt`、`.TXT` 視為同一個，`(none)` 代表沒有副檔名的檔案。
 
 找出內容完全相同的檔案，並算出重複佔掉的空間（不能與 `--top`、`--sort` 併用）：
 
 ```powershell
-python -m teamlab.filestats <資料夾路徑> --duplicates [--json] [--human] [--min-size BYTES] [--exclude EXT]...
+python -m teamlab.filestats <資料夾路徑> --duplicates [--json] [--human] [--min-size BYTES] [--exclude EXT]... [--ext EXT]...
 ```

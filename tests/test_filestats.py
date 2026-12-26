@@ -827,3 +827,154 @@ def test_find_duplicates_rejects_same_invalid_inputs_as_collect_stats(tmp_path):
         with pytest.raises(expected_type) as collect_error:
             collect_stats(**collect_args)
         assert type(find_error.value) is type(collect_error.value)
+
+
+def make_only_tree(tmp_path):
+    """Two identical files per extension; sizes differ between extensions."""
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    for folder, txt_name in ((tmp_path, "a.txt"), (nested, "b.TXT")):
+        (folder / txt_name).write_bytes(b"text")
+        (folder / "c.log").write_bytes(b"log")
+        (folder / "d.csv").write_bytes(b"1,2,3")
+        (folder / "README").write_bytes(b"me")
+    return tmp_path
+
+
+def duplicate_paths(groups):
+    return [group["paths"] for group in groups]
+
+
+TXT_STAT = {"ext": ".txt", "count": 2, "bytes": 8}
+LOG_STAT = {"ext": ".log", "count": 2, "bytes": 6}
+NONE_STAT = {"ext": "(none)", "count": 2, "bytes": 4}
+TXT_PATHS = ["a.txt", "nested/b.TXT"]
+LOG_PATHS = ["c.log", "nested/c.log"]
+NONE_PATHS = ["README", "nested/README"]
+
+
+@pytest.mark.parametrize(
+    ("only", "expected_stats", "expected_paths"),
+    [
+        (("txt",), [TXT_STAT], [TXT_PATHS]),
+        ((".txt",), [TXT_STAT], [TXT_PATHS]),
+        ((".TXT",), [TXT_STAT], [TXT_PATHS]),
+        (("TXT", ".txt"), [TXT_STAT], [TXT_PATHS]),
+        (("(none)",), [NONE_STAT], [NONE_PATHS]),
+        (("(NONE)", "log"), [LOG_STAT, NONE_STAT], [LOG_PATHS, NONE_PATHS]),
+        (("missing",), [], []),
+    ],
+)
+def test_only_keeps_normalized_extensions(tmp_path, only, expected_stats, expected_paths):
+    root = make_only_tree(tmp_path)
+
+    assert collect_stats(root, only=only) == expected_stats
+    assert duplicate_paths(find_duplicates(root, only=only)) == expected_paths
+    # A one-shot iterable must behave like a tuple.
+    assert collect_stats(root, only=iter(only)) == expected_stats
+    assert duplicate_paths(find_duplicates(root, only=iter(only))) == expected_paths
+
+
+def test_empty_only_does_not_filter(tmp_path):
+    root = make_only_tree(tmp_path)
+
+    assert [item["ext"] for item in collect_stats(root)] == [".csv", ".txt", ".log", "(none)"]
+    assert len(find_duplicates(root)) == 4
+    for empty in ((), [], iter(())):
+        assert collect_stats(root, only=empty) == collect_stats(root)
+    for empty in ((), [], iter(())):
+        assert find_duplicates(root, only=empty) == find_duplicates(root)
+
+
+@pytest.mark.parametrize("function", [collect_stats, find_duplicates])
+@pytest.mark.parametrize("bad_value", ["", "."])
+def test_only_rejects_empty_extension(tmp_path, function, bad_value):
+    with pytest.raises(ValueError, match="only extension must not be empty or just a dot"):
+        function(tmp_path, only=("txt", bad_value))
+
+
+def test_exclude_wins_over_only(tmp_path):
+    root = make_only_tree(tmp_path)
+
+    assert collect_stats(root, only=("txt", "log"), exclude=(".LOG",)) == [TXT_STAT]
+    assert duplicate_paths(find_duplicates(root, only=("txt", "log"), exclude=(".LOG",))) == [
+        TXT_PATHS
+    ]
+    # Excluding everything in ``only`` selects nothing; it must not disable the filter.
+    assert collect_stats(root, only=("txt",), exclude=("txt",)) == []
+    assert find_duplicates(root, only=("txt",), exclude=("txt",)) == []
+
+
+def test_cli_ext_supports_repeated_values(tmp_path, capsys):
+    root = make_only_tree(tmp_path)
+
+    assert main([str(root), "--ext", ".TXT", "--ext", "(none)", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [TXT_STAT, NONE_STAT]
+
+
+def test_cli_ext_with_exclude(tmp_path, capsys):
+    root = make_only_tree(tmp_path)
+
+    args = [str(root), "--ext", "txt", "--ext", "log", "--exclude", "LOG", "--exclude", "csv"]
+    assert main([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [TXT_STAT]
+
+    assert main([str(root), "--ext", "txt", "--exclude", "txt", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
+def test_cli_ext_with_min_size_sort_top_and_human(tmp_path, capsys):
+    root = make_only_tree(tmp_path)
+    (root / "extra.log").write_bytes(b"x" * 2048)
+    (root / "extra.txt").write_bytes(b"12345")
+
+    args = [str(root), "--ext", "txt", "--ext", "log", "--min-size", "4", "--sort", "count"]
+    assert main([*args, "--top", "1", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"ext": ".txt", "count": 3, "bytes": 13},
+        {"ext": "(other)", "count": 1, "bytes": 2048},
+    ]
+
+    assert main([*args, "--human"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+    assert [line.split() for line in lines[2:]] == [
+        [".txt", "3", "13", "B"],
+        [".log", "1", "2.0", "KB"],
+        ["Total", "4", "2.0", "KB"],
+    ]
+
+
+def test_cli_ext_with_duplicates(tmp_path, capsys):
+    root = make_only_tree(tmp_path)
+
+    args = [str(root), "--duplicates", "--ext", "TXT", "--ext", "log"]
+    assert main([*args, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert duplicate_paths(data["groups"]) == [TXT_PATHS, LOG_PATHS]
+    assert data["total_groups"] == 2
+    assert data["total_wasted"] == 7
+
+    assert main([*args, "--exclude", "log", "--human"]) == 0
+    out = capsys.readouterr().out
+    assert "  a.txt\n  nested/b.TXT\n" in out
+    assert "c.log" not in out
+    assert out.endswith("Duplicate groups: 1, wasted: 4 B\n")
+
+    assert main([*args, "--min-size", "4", "--json"]) == 0
+    assert duplicate_paths(json.loads(capsys.readouterr().out)["groups"]) == [TXT_PATHS]
+
+
+@pytest.mark.parametrize("mode", [[], ["--duplicates"]])
+@pytest.mark.parametrize("bad_value", ["", "."])
+def test_cli_ext_rejects_empty_extension(tmp_path, mode, bad_value):
+    result = subprocess.run(
+        [sys.executable, "-m", "teamlab.filestats", str(tmp_path), *mode, "--ext", bad_value],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "argument --ext" in result.stderr
+    assert "empty or just a dot" in result.stderr
