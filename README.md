@@ -72,3 +72,11 @@ git push origin v0.1.0
 ```
 
 `release.yml` 會建置套件並掛到 GitHub Releases。
+
+## filestats
+
+統計資料夾內各副檔名的檔案數量與總大小：
+
+```powershell
+python -m teamlab.filestats <資料夾路徑> [--json] [--top N]
+```
