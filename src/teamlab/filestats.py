@@ -1,0 +1,114 @@
+"""Report file counts and sizes grouped by file extension."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import TypedDict
+
+
+class FileStat(TypedDict):
+    """Statistics for one extension group."""
+
+    ext: str
+    count: int
+    bytes: int
+
+
+def collect_stats(directory: str | os.PathLike[str]) -> list[FileStat]:
+    """Recursively collect file counts and byte totals by extension."""
+    root = Path(directory)
+    if not root.exists():
+        raise FileNotFoundError(root)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    grouped: dict[str, dict[str, int]] = {}
+    for current, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if not (Path(current) / name).is_symlink()]
+        for filename in filenames:
+            path = Path(current) / filename
+            if path.is_symlink():
+                continue
+            ext = path.suffix.lower() or "(none)"
+            group = grouped.setdefault(ext, {"count": 0, "bytes": 0})
+            group["count"] += 1
+            group["bytes"] += path.stat(follow_symlinks=False).st_size
+
+    return [
+        {"ext": ext, "count": values["count"], "bytes": values["bytes"]}
+        for ext, values in sorted(grouped.items(), key=lambda item: (-item[1]["bytes"], item[0]))
+    ]
+
+
+def apply_top(stats: list[FileStat], top: int | None) -> list[FileStat]:
+    """Keep the largest ``top`` groups and combine the remainder."""
+    if top is not None and top < 1:
+        raise ValueError("top must be a positive integer")
+    if top is None or top >= len(stats):
+        return list(stats)
+    selected = stats[:top]
+    remainder = stats[top:]
+    selected.append(
+        {
+            "ext": "(other)",
+            "count": sum(item["count"] for item in remainder),
+            "bytes": sum(item["bytes"] for item in remainder),
+        }
+    )
+    return selected
+
+
+def format_table(stats: list[FileStat]) -> str:
+    """Format statistics as an aligned text table with a final total row."""
+    rows = [(item["ext"], str(item["count"]), str(item["bytes"])) for item in stats]
+    total_count = sum(item["count"] for item in stats)
+    total_bytes = sum(item["bytes"] for item in stats)
+    rows.append(("Total", str(total_count), str(total_bytes)))
+    ext_width = max(len("Extension"), *(len(row[0]) for row in rows))
+    count_width = max(len("Count"), *(len(row[1]) for row in rows))
+    bytes_width = max(len("Bytes"), *(len(row[2]) for row in rows))
+    lines = [
+        f"{'Extension':<{ext_width}}  {'Count':>{count_width}}  {'Bytes':>{bytes_width}}",
+        f"{'-' * ext_width}  {'-' * count_width}  {'-' * bytes_width}",
+    ]
+    lines.extend(
+        f"{ext:<{ext_width}}  {count:>{count_width}}  {size:>{bytes_width}}"
+        for ext, count, size in rows
+    )
+    return "\n".join(lines)
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--json", action="store_true", dest="as_json")
+    parser.add_argument("--top", type=_positive_int)
+    args = parser.parse_args(argv)
+
+    if not args.directory.exists():
+        print(f"error: path does not exist: {args.directory}", file=sys.stderr)
+        return 2
+    if not args.directory.is_dir():
+        print(f"error: not a directory: {args.directory}", file=sys.stderr)
+        return 2
+
+    stats = apply_top(collect_stats(args.directory), args.top)
+    if args.as_json:
+        print(json.dumps(stats, ensure_ascii=False))
+    else:
+        print(format_table(stats))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
