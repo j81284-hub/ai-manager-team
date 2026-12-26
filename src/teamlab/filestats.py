@@ -18,8 +18,10 @@ class FileStat(TypedDict):
     bytes: int
 
 
-def collect_stats(directory: str | os.PathLike[str]) -> list[FileStat]:
+def collect_stats(directory: str | os.PathLike[str], min_size: int = 0) -> list[FileStat]:
     """Recursively collect file counts and byte totals by extension."""
+    if min_size < 0:
+        raise ValueError("min_size must be a non-negative integer")
     root = Path(directory)
     if not root.exists():
         raise FileNotFoundError(root)
@@ -32,10 +34,13 @@ def collect_stats(directory: str | os.PathLike[str]) -> list[FileStat]:
             path = Path(current) / filename
             if path.is_symlink():
                 continue
+            size = path.stat(follow_symlinks=False).st_size
+            if size < min_size:
+                continue
             ext = path.suffix.lower() or "(none)"
             group = grouped.setdefault(ext, {"count": 0, "bytes": 0})
             group["count"] += 1
-            group["bytes"] += path.stat(follow_symlinks=False).st_size
+            group["bytes"] += size
 
     return [
         {"ext": ext, "count": values["count"], "bytes": values["bytes"]}
@@ -88,11 +93,19 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _non_negative_int(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--json", action="store_true", dest="as_json")
     parser.add_argument("--top", type=_positive_int)
+    parser.add_argument("--min-size", type=_non_negative_int, default=0)
     args = parser.parse_args(argv)
 
     if not args.directory.exists():
@@ -102,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: not a directory: {args.directory}", file=sys.stderr)
         return 2
 
-    stats = apply_top(collect_stats(args.directory), args.top)
+    stats = apply_top(collect_stats(args.directory, min_size=args.min_size), args.top)
     if args.as_json:
         print(json.dumps(stats, ensure_ascii=False))
     else:
