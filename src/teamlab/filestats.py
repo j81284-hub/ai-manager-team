@@ -19,6 +19,28 @@ class FileStat(TypedDict):
     bytes: int
 
 
+def format_size(num_bytes: int) -> str:
+    """Format a non-negative byte count using binary units."""
+    if num_bytes < 0:
+        raise ValueError("num_bytes must be non-negative")
+
+    units = ("B", "KB", "MB", "GB", "TB")
+    value = float(num_bytes)
+    unit_index = 0
+    while value >= 1024 and unit_index < len(units) - 1:
+        value /= 1024
+        unit_index += 1
+
+    if unit_index == 0:
+        return f"{num_bytes} B"
+
+    rounded = round(value, 1)
+    if rounded >= 1024 and unit_index < len(units) - 1:
+        value /= 1024
+        unit_index += 1
+    return f"{value:.1f} {units[unit_index]}"
+
+
 def _normalize_exclude(value: str) -> str:
     """Normalize one extension supplied to the exclusion filter."""
     if not value or value == ".":
@@ -97,12 +119,20 @@ def apply_top(stats: list[FileStat], top: int | None) -> list[FileStat]:
     return selected
 
 
-def format_table(stats: list[FileStat]) -> str:
+def format_table(stats: list[FileStat], human: bool = False) -> str:
     """Format statistics as an aligned text table with a final total row."""
-    rows = [(item["ext"], str(item["count"]), str(item["bytes"])) for item in stats]
+    rows = [
+        (
+            item["ext"],
+            str(item["count"]),
+            format_size(item["bytes"]) if human else str(item["bytes"]),
+        )
+        for item in stats
+    ]
     total_count = sum(item["count"] for item in stats)
     total_bytes = sum(item["bytes"] for item in stats)
-    rows.append(("Total", str(total_count), str(total_bytes)))
+    total_size = format_size(total_bytes) if human else str(total_bytes)
+    rows.append(("Total", str(total_count), total_size))
     ext_width = max(len("Extension"), *(len(row[0]) for row in rows))
     count_width = max(len("Count"), *(len(row[1]) for row in rows))
     bytes_width = max(len("Bytes"), *(len(row[2]) for row in rows))
@@ -146,6 +176,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-size", type=_non_negative_int, default=0)
     parser.add_argument("--exclude", type=_exclude_extension, action="append", default=[])
     parser.add_argument("--sort", choices=SORT_KEYS, default="size")
+    parser.add_argument("--human", action="store_true")
     args = parser.parse_args(argv)
 
     if not args.directory.exists():
@@ -165,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.as_json:
         print(json.dumps(stats, ensure_ascii=False))
     else:
-        print(format_table(stats))
+        print(format_table(stats, human=args.human))
     return 0
 
 
