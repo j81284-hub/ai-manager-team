@@ -138,6 +138,11 @@ def script_checks_markdown(removed: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def expand_command(command: list[str]) -> list[str]:
+    """Replace the ``{python}`` placeholder with the interpreter running this script."""
+    return [sys.executable if part == "{python}" else part for part in command]
+
+
 def changed_paths(porcelain: str) -> list[str]:
     """Extract paths from ``git status --porcelain`` output."""
     paths: list[str] = []
@@ -253,7 +258,7 @@ def optional_agent(agents: dict, name: str | None, role: str, busy: tuple[str, .
     if name in busy:
         log(f"{role}: '{name}' already has another role this round, skipping this step")
         return None
-    if not shutil.which(agents[name]["command"][0]):
+    if not shutil.which(expand_command(agents[name]["command"])[0]):
         log(f"{role}: '{name}' is not installed on this machine, skipping this step")
         return None
     return name
@@ -272,7 +277,7 @@ def run_agent(agents: dict, name: str, prompt_file: str) -> None:
         f"Read the file {PROMPTS_DIR}/{prompt_file} and follow it exactly. "
         "The context for this run is in the .round folder."
     )
-    command = [*agents[name]["command"], prompt]
+    command = [*expand_command(agents[name]["command"]), prompt]
     command[0] = resolve(command[0])
     log(f"starting {name} with {prompt_file} (this can take several minutes)")
     try:
@@ -491,6 +496,7 @@ def run_round(args: argparse.Namespace) -> int:
             issue=args.issue,
             branch=branch,
             author=author,
+            taken_over_by=escalated_to or "nobody",
             reviewer=reviewer,
             review_round=f"{review_round} of {args.max_review_rounds}",
             pr=pr,
@@ -513,8 +519,12 @@ def run_round(args: argparse.Namespace) -> int:
         reply_file = ROUND_DIR / "reply.md"
         if reply_file.exists():
             reply_file.unlink()
-        fixer = author_until_green(agents, author, "author-reply.md", escalation)
-        if fixer != author:
+        # Once someone has taken over, that agent owns the code and answers the review.
+        acting = escalated_to or author
+        fixer = author_until_green(
+            agents, acting, "author-reply.md", None if escalated_to else escalation
+        )
+        if fixer != acting:
             escalated_to = fixer
         read("reply.md")
         pushed = commit_and_push(branch, f"Address review round {review_round} (#{args.issue})")
@@ -528,7 +538,9 @@ def run_round(args: argparse.Namespace) -> int:
 
     # --- still blocking: ask for advice, then hand to the chairman -------
     if verdict != "clean":
-        if escalation:
+        if escalation and escalation == escalated_to:
+            log(f"{escalation} wrote part of this PR, so it was not asked for ruling advice")
+        elif escalation:
             run_agent(agents, escalation, "arbiter.md")
             guard_unchanged(f"the arbiter ({escalation})")
             read("advice.md")

@@ -55,6 +55,18 @@ winget install Anthropic.ClaudeCode
 - 每一輪的中間產物都在 `.round/` 資料夾：`report.md` 是 author 的回報，`review.md` 是審查意見，`checks.txt` 是檢查輸出。這個資料夾不會被推上 GitHub。
 - 兩個代理的啟動指令寫在 `scripts/agents.json`，要換模型或調參數改那裡。
 
+### 升級接手的演練
+
+平常 author 很少連續失敗三次，所以升級接手這條路不容易自然發生。要確認它在你的電腦上真的能運作，可以用替身 author 演練一次：
+
+```
+.venv\Scripts\python.exe scripts\run_round.py <issue 編號> --author drill-stuck
+```
+
+`drill-stuck` 不是真的代理。它只會寫一個必定失敗的佔位測試、回報卡住，被要求修正時什麼都不改。腳本會照正常流程讓它修 2 次，然後升級給 escalation 角色接手實作。之後的審查由 reviewer 照常進行，審查意見由接手者回覆。
+
+因為接手者寫了程式，這一輪不做獨立驗證，最後一行會是 `DONE WITH CONCERNS`，請董事長自己多看一眼。這是預期的結果。
+
 ## 手動調度
 
 第一階段由你手動調度。每一輪大約 15 到 30 分鐘。
