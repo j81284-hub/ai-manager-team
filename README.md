@@ -88,3 +88,9 @@ git push origin v0.1.0
 ```powershell
 python -m teamlab.filestats <資料夾路徑> [--json] [--top N] [--min-size BYTES] [--exclude EXT]... [--sort {size,count,ext}] [--human]
 ```
+
+找出內容完全相同的檔案，並算出重複佔掉的空間（不能與 `--top`、`--sort` 併用）：
+
+```powershell
+python -m teamlab.filestats <資料夾路徑> --duplicates [--json] [--human] [--min-size BYTES] [--exclude EXT]...
+```

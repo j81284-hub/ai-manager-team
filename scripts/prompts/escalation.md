@@ -10,6 +10,15 @@
 - `.round/report.md`（如果存在）：原 author 的回報
 - 工作目錄裡原 author 已經做的修改（用 `git diff` 與 `git status` 查看）
 
+## 執行指令的寫法
+
+你被預先核准執行的指令只有專案虛擬環境的 Python，而且比對的是指令的字面寫法。請照下面的寫法，一次只下一個指令：
+
+- 在 PowerShell：`.venv\Scripts\python.exe -m pytest`
+- 在 Bash：`.venv/Scripts/python.exe -m pytest`
+
+`-m ruff check .`、`-m ruff format --check .`、`-m teamlab.filestats <參數>` 同理。指令開頭不要加 `cd`，不要用 `&&`、`;`、`|` 把指令串起來，也不要改用系統的 `python`、`pytest`、`ruff`。其他寫法會被自動拒絕。被拒絕時換成上面的寫法再試一次；還是不行才註明跑不起來。
+
 ## 要做的事
 
 1. 先判斷原 author 的做法能不能救。能救就在它的基礎上修；方向錯了才重寫，而且只重寫必要的部分。
