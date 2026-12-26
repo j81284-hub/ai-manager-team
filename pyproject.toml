@@ -18,6 +18,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Keep test temp files inside the repo: sandboxed agents on Windows cannot
+# write to the user's %TEMP% folder.
+addopts = "--basetemp=.pytest_tmp"
 
 [tool.ruff]
 line-length = 100

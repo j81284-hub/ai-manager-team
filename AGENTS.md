@@ -27,6 +27,14 @@
    pytest
    ```
 
+   在 Windows 上一律用專案內的虛擬環境執行，不要用系統的 `python`、`ruff`、`pytest`：
+
+   ```
+   .venv\Scripts\python.exe -m ruff check .
+   .venv\Scripts\python.exe -m ruff format --check .
+   .venv\Scripts\python.exe -m pytest
+   ```
+
    任何一項在本機跑不起來（例如找不到 Python、ruff 或 pytest），就停手回報，不要 push，也不得用 CI 的結果代替本機檢查。董事長可以代跑並把結果告知 author，之後才繼續。
 
 4. PR 依模板填寫並連結 issue。模板的每個區段都要保留並填寫，沒有內容就寫「無」。規格沒寫到的事不要順手做，另開 issue。

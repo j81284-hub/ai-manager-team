@@ -16,7 +16,7 @@
 先讀 AGENTS.md。你是本輪的 author。
 任務是 issue #<編號>，規格在 <issue 連結或 docs/first-task.md>。
 從 main 開分支 task/<編號>-<簡述>，實作並補測試。
-本機跑 ruff check .、ruff format --check .、pytest，全過後 push 分支並用 gh 開 PR。
+照 AGENTS.md 的方式跑本機三項檢查（Windows 用 .venv\Scripts\python.exe -m ...），全過後 push 分支並用 gh 開 PR。
 本機檢查跑不起來就停手回報，不要 push，也不要改靠 CI。
 PR 內文保留模板的每個區段並填寫，沒有內容就寫「無」。
 碰到 AGENTS.md 的紅線就停手回報。最後用 AGENTS.md 的回報格式回報。
@@ -78,13 +78,16 @@ push 前先跑本機三項檢查，跑不起來就停手回報。
 - **新開的 PowerShell 可能停在 `C:\WINDOWS\system32`**：先 `cd $HOME\ai-manager-team` 再做事。
 - **提示詞要貼在代理的介面裡**：提示字元還是 `PS C:\...>` 時是在 PowerShell，要先輸入 `codex` 或 `agy` 進到代理的介面。
 - **Codex 出現「model is not supported when using Codex with a ChatGPT account」**：輸入 `/model`，換成清單裡帳號可用的模型。
-- **Codex 回報找不到 Python**：Codex 在 Windows 用權限較低的沙盒帳號執行指令，看不到裝在個人資料夾（`C:\Users\<你>\AppData\...`）的 Python。修好之前由你代跑：
+- **Codex 的沙盒看不到個人資料夾**：Codex 在 Windows 用權限較低的沙盒帳號執行指令，進不去 `C:\Users\<你>\AppData\...`。裝在那裡的 Python 它看不到，pytest 預設放在那裡的暫存檔它也寫不進去。解法有兩部分：
+  - 安裝全機共用的 Python，並在專案內建立虛擬環境（只需做一次，步驟見 README 的「第一次設定」）。代理一律用 `.venv\Scripts\python.exe -m ...` 執行檢查。
+  - `pyproject.toml` 已設定 `--basetemp=.pytest_tmp`，測試暫存檔會建在專案內的 `.pytest_tmp`，不需要額外參數。
+- **代理還是跑不起來時由你代跑**：
 
   ```
-  python -m ruff check .
-  python -m ruff format --check .
-  python -m pytest
+  .venv\Scripts\python.exe -m ruff check .
+  .venv\Scripts\python.exe -m ruff format --check .
+  .venv\Scripts\python.exe -m pytest
   ```
 
-  只有排版沒過時，執行 `python -m ruff format .` 讓它自動排好，再告訴 author 檔案被你排版過。
+  只有排版沒過時，執行 `.venv\Scripts\python.exe -m ruff format .` 讓它自動排好，再告訴 author 檔案被你排版過。
 - **symlink 測試在 Windows 會跳過**：屬正常現象，由 Linux CI 把關。
