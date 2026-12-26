@@ -52,24 +52,35 @@ def format_size(num_bytes: int) -> str:
     return f"{value:.1f} {units[unit_index]}"
 
 
-def _normalize_exclude(value: str) -> str:
-    """Normalize one extension supplied to the exclusion filter."""
+def _normalize_extension(value: str, label: str) -> str:
+    """Normalize one extension supplied to a filter; ``label`` names it in errors."""
     if not value or value == ".":
-        raise ValueError("exclude extension must not be empty or just a dot")
+        raise ValueError(f"{label} extension must not be empty or just a dot")
     if value.lower() == "(none)":
         return "(none)"
     return value.lower() if value.startswith(".") else f".{value.lower()}"
+
+
+def _is_selected(ext: str, included: set[str], excluded: set[str]) -> bool:
+    """Apply both extension filters; an empty ``included`` accepts everything."""
+    return ext not in excluded and (not included or ext in included)
 
 
 def collect_stats(
     directory: str | os.PathLike[str],
     min_size: int = 0,
     exclude: Iterable[str] = (),
+    only: Iterable[str] = (),
 ) -> list[FileStat]:
-    """Recursively collect file counts and byte totals by extension."""
+    """Recursively collect file counts and byte totals by extension.
+
+    A non-empty ``only`` limits the result to those extensions; ``exclude`` wins
+    when an extension is in both.
+    """
     if min_size < 0:
         raise ValueError("min_size must be a non-negative integer")
-    excluded = {_normalize_exclude(value) for value in exclude}
+    excluded = {_normalize_extension(value, "exclude") for value in exclude}
+    included = {_normalize_extension(value, "only") for value in only}
     root = Path(directory)
     if not root.exists():
         raise FileNotFoundError(root)
@@ -83,7 +94,7 @@ def collect_stats(
             if path.is_symlink():
                 continue
             ext = path.suffix.lower() or "(none)"
-            if ext in excluded:
+            if not _is_selected(ext, included, excluded):
                 continue
             size = path.stat(follow_symlinks=False).st_size
             if size < min_size:
@@ -102,11 +113,16 @@ def find_duplicates(
     directory: str | os.PathLike[str],
     min_size: int = 0,
     exclude: Iterable[str] = (),
+    only: Iterable[str] = (),
 ) -> list[DuplicateGroup]:
-    """Find groups of files with identical contents below ``directory``."""
+    """Find groups of files with identical contents below ``directory``.
+
+    ``exclude`` and ``only`` filter extensions as in ``collect_stats``.
+    """
     if min_size < 0:
         raise ValueError("min_size must be a non-negative integer")
-    excluded = {_normalize_exclude(value) for value in exclude}
+    excluded = {_normalize_extension(value, "exclude") for value in exclude}
+    included = {_normalize_extension(value, "only") for value in only}
     root = Path(directory)
     if not root.exists():
         raise FileNotFoundError(root)
@@ -121,7 +137,7 @@ def find_duplicates(
             if path.is_symlink():
                 continue
             ext = path.suffix.lower() or "(none)"
-            if ext in excluded:
+            if not _is_selected(ext, included, excluded):
                 continue
             try:
                 size = path.stat(follow_symlinks=False).st_size
@@ -260,7 +276,14 @@ def _non_negative_int(value: str) -> int:
 
 def _exclude_extension(value: str) -> str:
     try:
-        return _normalize_exclude(value)
+        return _normalize_extension(value, "exclude")
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _only_extension(value: str) -> str:
+    try:
+        return _normalize_extension(value, "only")
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
 
@@ -272,6 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=_positive_int)
     parser.add_argument("--min-size", type=_non_negative_int, default=0)
     parser.add_argument("--exclude", type=_exclude_extension, action="append", default=[])
+    parser.add_argument(
+        "--ext", type=_only_extension, action="append", default=[], dest="only", metavar="EXT"
+    )
     parser.add_argument("--sort", choices=SORT_KEYS)
     parser.add_argument("--duplicates", action="store_true")
     parser.add_argument("--human", action="store_true")
@@ -290,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.duplicates:
-        groups = find_duplicates(args.directory, min_size=args.min_size, exclude=args.exclude)
+        groups = find_duplicates(
+            args.directory, min_size=args.min_size, exclude=args.exclude, only=args.only
+        )
         if args.as_json:
             print(
                 json.dumps(
@@ -308,7 +336,9 @@ def main(argv: list[str] | None = None) -> int:
 
     stats = apply_top(
         sort_stats(
-            collect_stats(args.directory, min_size=args.min_size, exclude=args.exclude),
+            collect_stats(
+                args.directory, min_size=args.min_size, exclude=args.exclude, only=args.only
+            ),
             key=args.sort or "size",
         ),
         args.top,
