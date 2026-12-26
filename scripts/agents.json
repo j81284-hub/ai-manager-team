@@ -1,18 +1,35 @@
 {
-  "codex": {
-    "command": [
-      "codex",
-      "-a", "never",
-      "exec",
-      "--sandbox", "workspace-write",
-      "-m", "gpt-5.6-luna"
-    ]
+  "roles": {
+    "author": "codex",
+    "reviewer": "agy",
+    "escalation": "claude",
+    "verifier": "claude"
   },
-  "agy": {
-    "command": [
-      "agy",
-      "--print-timeout", "25m",
-      "-p"
-    ]
+  "agents": {
+    "codex": {
+      "command": [
+        "codex",
+        "-a", "never",
+        "exec",
+        "--sandbox", "workspace-write",
+        "-m", "gpt-5.6-luna"
+      ]
+    },
+    "agy": {
+      "command": [
+        "agy",
+        "--print-timeout", "25m",
+        "-p"
+      ]
+    },
+    "claude": {
+      "command": [
+        "claude",
+        "--permission-mode", "acceptEdits",
+        "--permission-prompts", "none",
+        "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(.venv/Scripts/python.exe *),Bash(.venv\\Scripts\\python.exe *)",
+        "-p"
+      ]
+    }
   }
 }

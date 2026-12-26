@@ -7,7 +7,11 @@ push, or talk to GitHub, so they need neither network access nor credentials.
 
 Usage (from the repository root, with the project virtual environment):
 
-    .venv\\Scripts\\python.exe scripts\\run_round.py 8 --author codex --reviewer agy
+    .venv\\Scripts\\python.exe scripts\\run_round.py 8
+
+Who writes, who reviews, who takes over when the author is stuck and who
+verifies before merge are set under "roles" in scripts/agents.json. --author
+and --reviewer override the first two for one run.
 
 The script stops before merging. Merging stays with the chairman.
 """
@@ -71,15 +75,67 @@ def slugify(text: str, fallback: str = "task") -> str:
     return slug or fallback
 
 
+def parse_first_line(text: str, label: str, choices: tuple[str, ...], filename: str) -> str:
+    """Read a ``LABEL: choice`` marker from the first non-blank line of a file."""
+    first = text.lstrip("\ufeff").strip().splitlines()[0] if text.strip() else ""
+    pattern = rf"{label}:\s*({'|'.join(choices)})"
+    match = re.fullmatch(pattern, first.strip(), flags=re.IGNORECASE)
+    if not match:
+        expected = " or ".join(f"'{label}: {choice}'" for choice in choices)
+        raise RoundError(f"{filename} must start with {expected}; found: {first!r}")
+    return match.group(1).lower()
+
+
 def parse_verdict(review_text: str) -> str:
     """Return ``clean`` or ``blocking`` from the first line of a review file."""
-    first = review_text.lstrip("\ufeff").strip().splitlines()[0] if review_text.strip() else ""
-    match = re.fullmatch(r"VERDICT:\s*(clean|blocking)", first.strip(), flags=re.IGNORECASE)
-    if not match:
-        raise RoundError(
-            f"review.md must start with 'VERDICT: clean' or 'VERDICT: blocking'; found: {first!r}"
-        )
-    return match.group(1).lower()
+    return parse_first_line(review_text, "VERDICT", ("clean", "blocking"), "review.md")
+
+
+def parse_verify(verify_text: str) -> str:
+    """Return ``pass`` or ``concerns`` from the first line of a verification file."""
+    return parse_first_line(verify_text, "VERIFY", ("pass", "concerns"), "verify.md")
+
+
+def split_config(raw: dict) -> tuple[dict, dict]:
+    """Return (agents, roles) from agents.json, accepting the older flat layout."""
+    if "agents" in raw:
+        return raw["agents"], dict(raw.get("roles", {}))
+    return raw, {}
+
+
+def removed_test_lines(diff_text: str) -> list[str]:
+    """List the lines a diff removes from files under tests/.
+
+    Imports, comments and blank lines are ignored. Anything left is an
+    existing test that was changed or deleted, which the chairman should see.
+    """
+    hits: list[str] = []
+    path = ""
+    in_hunk = False
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            path = line.rsplit(" b/", 1)[-1]
+            in_hunk = False
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("-") and path.startswith("tests/"):
+            text = line[1:].strip()
+            if text and not text.startswith(("import ", "from ", "#")):
+                hits.append(f"{path}: {text}")
+    return hits
+
+
+def script_checks_markdown(removed: list[str]) -> str:
+    """Describe the script's own mechanical findings for the PR."""
+    lines = ["## Script checks", ""]
+    if removed:
+        lines.append("Existing test lines removed or changed by this PR:")
+        lines += [f"- `{entry}`" for entry in removed[:40]]
+        if len(removed) > 40:
+            lines.append(f"- ... and {len(removed) - 40} more")
+    else:
+        lines.append("No existing test lines were removed or changed.")
+    return "\n".join(lines) + "\n"
 
 
 def changed_paths(porcelain: str) -> list[str]:
@@ -184,8 +240,23 @@ def read(name: str) -> str:
 # --------------------------------------------------------------------------
 
 
-def load_agents() -> dict:
-    return json.loads(AGENTS_FILE.read_text(encoding="utf-8"))
+def load_config() -> tuple[dict, dict]:
+    return split_config(json.loads(AGENTS_FILE.read_text(encoding="utf-8")))
+
+
+def optional_agent(agents: dict, name: str | None, role: str, busy: tuple[str, ...]) -> str | None:
+    """Return the agent for an optional role, or None when it cannot be used."""
+    if not name:
+        return None
+    if name not in agents:
+        raise RoundError(f"role '{role}' names unknown agent '{name}'")
+    if name in busy:
+        log(f"{role}: '{name}' already has another role this round, skipping this step")
+        return None
+    if not shutil.which(agents[name]["command"][0]):
+        log(f"{role}: '{name}' is not installed on this machine, skipping this step")
+        return None
+    return name
 
 
 def run_agent(agents: dict, name: str, prompt_file: str) -> None:
@@ -259,22 +330,39 @@ def guard_unchanged(who: str) -> None:
         )
 
 
-def author_until_green(agents: dict, author: str, first_prompt: str) -> str:
-    """Run the author, then loop on check failures. Returns the checks output."""
+def author_until_green(
+    agents: dict, author: str, first_prompt: str, escalation: str | None = None
+) -> str:
+    """Run the author, then loop on check failures.
+
+    When the author cannot get the checks green in MAX_FIX_ATTEMPTS tries, the
+    escalation agent (if any) takes the work over and gets the same number of
+    tries. Returns the name of the agent whose work finally passed.
+    """
     run_agent(agents, author, first_prompt)
-    for attempt in range(MAX_FIX_ATTEMPTS + 1):
+    fixer = author
+    attempts = 0
+    while True:
         guard_protected()
         passed, output = run_checks()
         write("checks.txt", output)
         if passed:
-            return output
-        if attempt == MAX_FIX_ATTEMPTS:
-            break
-        log(f"checks failed, asking {author} to fix (attempt {attempt + 1}/{MAX_FIX_ATTEMPTS})")
-        run_agent(agents, author, "author-fix.md")
-    raise RoundError(
-        f"local checks still fail after {MAX_FIX_ATTEMPTS} fix attempts; see .round/checks.txt"
-    )
+            return fixer
+        if attempts < MAX_FIX_ATTEMPTS:
+            attempts += 1
+            log(f"checks failed, asking {fixer} to fix (attempt {attempts}/{MAX_FIX_ATTEMPTS})")
+            run_agent(agents, fixer, "author-fix.md")
+            continue
+        if escalation and fixer != escalation:
+            log(f"{fixer} could not get the checks green; escalating to {escalation}")
+            fixer, attempts = escalation, 0
+            run_agent(agents, fixer, "escalation.md")
+            continue
+        who = f" by {fixer} after escalation" if fixer != author else ""
+        raise RoundError(
+            f"local checks still fail after {MAX_FIX_ATTEMPTS} fix attempts{who}; "
+            "see .round/checks.txt"
+        )
 
 
 def commit_and_push(branch: str, message: str) -> bool:
@@ -318,12 +406,21 @@ def write_context(**fields: object) -> None:
 
 
 def run_round(args: argparse.Namespace) -> int:
-    agents = load_agents()
-    for name in (args.author, args.reviewer):
+    agents, roles = load_config()
+    author = args.author or roles.get("author")
+    reviewer = args.reviewer or roles.get("reviewer")
+    if not author or not reviewer:
+        raise RoundError(
+            "no author or reviewer: set them under 'roles' in scripts/agents.json "
+            "or pass --author and --reviewer"
+        )
+    for name in (author, reviewer):
         if name not in agents:
             raise RoundError(f"unknown agent '{name}'; known: {', '.join(agents)}")
-    if args.author == args.reviewer:
+    if author == reviewer:
         raise RoundError("author and reviewer must be different agents")
+    escalation = optional_agent(agents, roles.get("escalation"), "escalation", (author,))
+    verifier = optional_agent(agents, roles.get("verifier"), "verifier", (author, reviewer))
     for module in ("ruff", "pytest"):
         probe = subprocess.run([sys.executable, "-m", module, "--version"], capture_output=True)
         if probe.returncode != 0:
@@ -351,7 +448,8 @@ def run_round(args: argparse.Namespace) -> int:
 
     branch = f"task/{args.issue}-{args.slug or slugify(issue['title'])}"
     log(f"issue #{args.issue}: {issue['title']}")
-    log(f"author={args.author} reviewer={args.reviewer} branch={branch}")
+    log(f"author={author} reviewer={reviewer} branch={branch}")
+    log(f"escalation={escalation or 'none'} verifier={verifier or 'none'}")
 
     if ROUND_DIR.exists():
         shutil.rmtree(ROUND_DIR)
@@ -361,16 +459,21 @@ def run_round(args: argparse.Namespace) -> int:
     write_context(
         issue=args.issue,
         branch=branch,
-        author=args.author,
-        reviewer=args.reviewer,
+        author=author,
+        reviewer=reviewer,
         review_round=0,
         pr="not opened yet",
     )
 
     # --- author --------------------------------------------------------
-    author_until_green(agents, args.author, "author.md")
+    escalated_to = None
+    fixer = author_until_green(agents, author, "author.md", escalation)
+    if fixer != author:
+        escalated_to = fixer
     read("pr-body.md")
-    message = f"{issue['title']} (#{args.issue})\n\nAuthor-agent: {args.author}"
+    message = f"{issue['title']} (#{args.issue})\n\nAuthor-agent: {author}"
+    if escalated_to:
+        message += f"\nEscalated-to: {escalated_to}"
     if not commit_and_push(branch, message):
         raise RoundError("the author made no changes; nothing to open a PR for")
     pr_url = gh(
@@ -387,8 +490,8 @@ def run_round(args: argparse.Namespace) -> int:
         write_context(
             issue=args.issue,
             branch=branch,
-            author=args.author,
-            reviewer=args.reviewer,
+            author=author,
+            reviewer=reviewer,
             review_round=f"{review_round} of {args.max_review_rounds}",
             pr=pr,
         )
@@ -396,8 +499,8 @@ def run_round(args: argparse.Namespace) -> int:
         review_file = ROUND_DIR / "review.md"
         if review_file.exists():
             review_file.replace(ROUND_DIR / "review-prev.md")
-        run_agent(agents, args.reviewer, "reviewer.md")
-        guard_unchanged(f"the reviewer ({args.reviewer})")
+        run_agent(agents, reviewer, "reviewer.md")
+        guard_unchanged(f"the reviewer ({reviewer})")
         review = read("review.md")
         verdict = parse_verdict(review)
         gh("pr", "review", str(pr), "--comment", "--body-file", str(review_file))
@@ -410,23 +513,70 @@ def run_round(args: argparse.Namespace) -> int:
         reply_file = ROUND_DIR / "reply.md"
         if reply_file.exists():
             reply_file.unlink()
-        author_until_green(agents, args.author, "author-reply.md")
+        fixer = author_until_green(agents, author, "author-reply.md", escalation)
+        if fixer != author:
+            escalated_to = fixer
         read("reply.md")
         pushed = commit_and_push(branch, f"Address review round {review_round} (#{args.issue})")
         gh("pr", "comment", str(pr), "--body-file", str(reply_file))
         if pushed:
             wait_for_ci(pr)
 
-    # --- hand over -------------------------------------------------------
     url = f"https://github.com/{repo}/pull/{pr}"
-    if verdict == "clean":
+    if escalated_to:
+        log(f"note: {author} got stuck on the local checks and {escalated_to} took over")
+
+    # --- still blocking: ask for advice, then hand to the chairman -------
+    if verdict != "clean":
+        if escalation:
+            run_agent(agents, escalation, "arbiter.md")
+            guard_unchanged(f"the arbiter ({escalation})")
+            read("advice.md")
+            gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "advice.md"))
+            log(f"{escalation} posted ruling advice on the PR")
+        log(
+            f"STOPPED. PR #{pr} still has blocking review items after "
+            f"{args.max_review_rounds} rounds. The chairman needs to rule: {url}"
+        )
+        return 3
+
+    # --- verification before hand-over -----------------------------------
+    write("diff.patch", git("diff", "main...HEAD"))
+    removed = removed_test_lines(read("diff.patch"))
+    write("script-checks.md", script_checks_markdown(removed))
+    outcome = "concerns" if removed else "pass"
+    if verifier and verifier == escalated_to:
+        # The verifier ended up writing part of this PR, so it cannot also be
+        # the independent check on it.
+        note = (
+            script_checks_markdown(removed)
+            + f"\n**No independent verification this round.** `{verifier}` took over as "
+            "author after the original author got stuck, so it did not verify its own work. "
+            "The chairman should read this PR more closely than usual.\n"
+        )
+        write("script-checks.md", note)
+        gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "script-checks.md"))
+        log(f"{verifier} wrote part of this PR, so it was not used as the verifier")
+        outcome = "concerns"
+    elif verifier:
+        run_agent(agents, verifier, "verifier.md")
+        guard_unchanged(f"the verifier ({verifier})")
+        outcome = parse_verify(read("verify.md"))
+        gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "verify.md"))
+        log(f"verification by {verifier}: {outcome}")
+    elif removed:
+        gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "script-checks.md"))
+        log("script checks found changed existing tests; posted them on the PR")
+
+    # --- hand over -------------------------------------------------------
+    if outcome == "pass":
         log(f"DONE. PR #{pr} is ready for the chairman to merge: {url}")
         return 0
     log(
-        f"STOPPED. PR #{pr} still has blocking review items after "
-        f"{args.max_review_rounds} rounds. The chairman needs to rule: {url}"
+        f"DONE WITH CONCERNS. PR #{pr} passed review, but read the verification "
+        f"notes on the PR before merging: {url}"
     )
-    return 3
+    return 4
 
 
 def reset_after_failure() -> int:
@@ -450,8 +600,8 @@ def reset_after_failure() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run one author/reviewer round for an issue.")
     parser.add_argument("issue", type=int, nargs="?", help="issue number to work on")
-    parser.add_argument("--author", help="agent name from scripts/agents.json")
-    parser.add_argument("--reviewer", help="agent name from scripts/agents.json")
+    parser.add_argument("--author", help="override the author role for this run")
+    parser.add_argument("--reviewer", help="override the reviewer role for this run")
     parser.add_argument("--slug", help="branch suffix; default is derived from the issue title")
     parser.add_argument("--max-review-rounds", type=int, default=2)
     parser.add_argument(
@@ -463,8 +613,8 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    if not args.reset and (args.issue is None or not args.author or not args.reviewer):
-        parser.error("issue, --author and --reviewer are required (or use --reset)")
+    if not args.reset and args.issue is None:
+        parser.error("an issue number is required (or use --reset)")
     try:
         if args.reset:
             return reset_after_failure()
