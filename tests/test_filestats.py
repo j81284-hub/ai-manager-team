@@ -155,6 +155,64 @@ def test_collect_stats_rejects_negative_min_size(tmp_path):
         collect_stats(tmp_path, min_size=-1)
 
 
+def test_collect_stats_excludes_normalized_extensions(tmp_path):
+    (tmp_path / "a.log").write_bytes(b"123")
+    (tmp_path / "B.Log").write_bytes(b"12345")
+    (tmp_path / "keep.txt").write_bytes(b"1234567")
+
+    assert collect_stats(tmp_path, exclude=("LOG",)) == [{"ext": ".txt", "count": 1, "bytes": 7}]
+
+
+def test_collect_stats_excludes_no_extension_files(tmp_path):
+    (tmp_path / "README").write_bytes(b"12")
+    (tmp_path / "keep.txt").write_bytes(b"123")
+
+    assert collect_stats(tmp_path, exclude=("(none)",)) == [{"ext": ".txt", "count": 1, "bytes": 3}]
+
+
+def test_collect_stats_excludes_before_min_size_and_top(tmp_path):
+    (tmp_path / "skip.log").write_bytes(b"123456789")
+    (tmp_path / "small.txt").write_bytes(b"1234")
+    (tmp_path / "big.csv").write_bytes(b"123456")
+
+    assert collect_stats(tmp_path, min_size=5, exclude=("log",)) == [
+        {"ext": ".csv", "count": 1, "bytes": 6}
+    ]
+    assert apply_top(collect_stats(tmp_path, exclude=("log",)), 1) == [
+        {"ext": ".csv", "count": 1, "bytes": 6},
+        {"ext": "(other)", "count": 1, "bytes": 4},
+    ]
+
+
+@pytest.mark.parametrize("bad_value", ["", "."])
+def test_collect_stats_rejects_empty_exclude_extension(tmp_path, bad_value):
+    with pytest.raises(ValueError, match="empty or just a dot"):
+        collect_stats(tmp_path, exclude=(bad_value,))
+
+
+def test_cli_exclude_supports_repeated_values_and_json(tmp_path, capsys):
+    (tmp_path / "skip.log").write_bytes(b"123")
+    (tmp_path / "skip.tmp").write_bytes(b"1234")
+    (tmp_path / "keep.txt").write_bytes(b"12345")
+
+    assert main([str(tmp_path), "--exclude", ".LOG", "--exclude", "tmp", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [{"ext": ".txt", "count": 1, "bytes": 5}]
+
+
+@pytest.mark.parametrize("bad_value", ["", "."])
+def test_cli_exclude_rejects_empty_extension(tmp_path, bad_value):
+    result = subprocess.run(
+        [sys.executable, "-m", "teamlab.filestats", str(tmp_path), "--exclude", bad_value],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "empty or just a dot" in result.stderr
+
+
 def test_cli_min_size_zero_matches_default(tmp_path, capsys):
     (tmp_path / "empty").write_bytes(b"")
     (tmp_path / "a.txt").write_bytes(b"123")

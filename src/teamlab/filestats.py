@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TypedDict
 
@@ -18,10 +19,24 @@ class FileStat(TypedDict):
     bytes: int
 
 
-def collect_stats(directory: str | os.PathLike[str], min_size: int = 0) -> list[FileStat]:
+def _normalize_exclude(value: str) -> str:
+    """Normalize one extension supplied to the exclusion filter."""
+    if not value or value == ".":
+        raise ValueError("exclude extension must not be empty or just a dot")
+    if value.lower() == "(none)":
+        return "(none)"
+    return value.lower() if value.startswith(".") else f".{value.lower()}"
+
+
+def collect_stats(
+    directory: str | os.PathLike[str],
+    min_size: int = 0,
+    exclude: Iterable[str] = (),
+) -> list[FileStat]:
     """Recursively collect file counts and byte totals by extension."""
     if min_size < 0:
         raise ValueError("min_size must be a non-negative integer")
+    excluded = {_normalize_exclude(value) for value in exclude}
     root = Path(directory)
     if not root.exists():
         raise FileNotFoundError(root)
@@ -34,10 +49,12 @@ def collect_stats(directory: str | os.PathLike[str], min_size: int = 0) -> list[
             path = Path(current) / filename
             if path.is_symlink():
                 continue
+            ext = path.suffix.lower() or "(none)"
+            if ext in excluded:
+                continue
             size = path.stat(follow_symlinks=False).st_size
             if size < min_size:
                 continue
-            ext = path.suffix.lower() or "(none)"
             group = grouped.setdefault(ext, {"count": 0, "bytes": 0})
             group["count"] += 1
             group["bytes"] += size
@@ -100,12 +117,20 @@ def _non_negative_int(value: str) -> int:
     return number
 
 
+def _exclude_extension(value: str) -> str:
+    try:
+        return _normalize_exclude(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--json", action="store_true", dest="as_json")
     parser.add_argument("--top", type=_positive_int)
     parser.add_argument("--min-size", type=_non_negative_int, default=0)
+    parser.add_argument("--exclude", type=_exclude_extension, action="append", default=[])
     args = parser.parse_args(argv)
 
     if not args.directory.exists():
@@ -115,7 +140,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: not a directory: {args.directory}", file=sys.stderr)
         return 2
 
-    stats = apply_top(collect_stats(args.directory, min_size=args.min_size), args.top)
+    stats = apply_top(
+        collect_stats(args.directory, min_size=args.min_size, exclude=args.exclude), args.top
+    )
     if args.as_json:
         print(json.dumps(stats, ensure_ascii=False))
     else:
