@@ -4,7 +4,27 @@ import sys
 
 import pytest
 
-from teamlab.filestats import apply_top, collect_stats, main, sort_stats
+from teamlab.filestats import apply_top, collect_stats, format_size, main, sort_stats
+
+
+@pytest.mark.parametrize(
+    ("num_bytes", "expected"),
+    [
+        (0, "0 B"),
+        (1023, "1023 B"),
+        (1024, "1.0 KB"),
+        (1536, "1.5 KB"),
+        (1048575, "1.0 MB"),
+        (1048576, "1.0 MB"),
+    ],
+)
+def test_format_size_uses_binary_units_and_promotes_rounded_values(num_bytes, expected):
+    assert format_size(num_bytes) == expected
+
+
+def test_format_size_rejects_negative_values():
+    with pytest.raises(ValueError, match="non-negative"):
+        format_size(-1)
 
 
 def make_tree(tmp_path):
@@ -69,6 +89,28 @@ def test_json_output_is_an_array_of_groups(tmp_path, capsys):
 
     assert main([str(tmp_path), "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [{"ext": ".txt", "count": 1, "bytes": 3}]
+
+
+def test_human_output_formats_sizes_and_keeps_rows_aligned(tmp_path, capsys):
+    (tmp_path / "small.txt").write_bytes(b"x" * 512)
+    (tmp_path / "large.bin").write_bytes(b"x" * 1536)
+
+    assert main([str(tmp_path), "--human"]) == 0
+    lines = capsys.readouterr().out.rstrip().splitlines()
+
+    assert lines[2].endswith("1.5 KB")
+    assert lines[3].endswith("512 B")
+    assert lines[4].endswith("2.0 KB")
+    assert [len(line) for line in lines] == [len(lines[0])] * len(lines)
+
+
+def test_human_json_output_is_identical_to_json_output(tmp_path, capsys):
+    (tmp_path / "a.txt").write_bytes(b"1234")
+
+    assert main([str(tmp_path), "--json"]) == 0
+    normal = capsys.readouterr().out
+    assert main([str(tmp_path), "--json", "--human"]) == 0
+    assert capsys.readouterr().out == normal
 
 
 def test_invalid_path_returns_2_and_writes_stderr(tmp_path, capsys):
