@@ -42,20 +42,24 @@ Git repo + CI               共享狀態、驗收關卡
 
    缺什麼就照提示安裝，再登入 `gh auth login`、`codex login`，以及第一次執行 `agy` 時的登入。
 
-2. 啟用本機 hook 並安裝開發相依：
+2. 啟用本機 hook，建立虛擬環境並安裝開發相依。Windows 上要用全機共用的 Python 來建，沙盒裡的代理才看得到：
 
-   ```
+   ```powershell
    git config core.hooksPath scripts/hooks
-   pip install -e ".[dev]"
+   winget install --id Python.Python.3.12 --scope machine
+   & "C:\Program Files\Python312\python.exe" -m venv .venv
+   .venv\Scripts\python.exe -m pip install -e ".[dev]"
    ```
 
 3. 確認三項檢查全過：
 
+   ```powershell
+   .venv\Scripts\python.exe -m ruff check .
+   .venv\Scripts\python.exe -m ruff format --check .
+   .venv\Scripts\python.exe -m pytest
    ```
-   ruff check .
-   ruff format --check .
-   pytest
-   ```
+
+   macOS 或 Linux 把 `.venv\Scripts\python.exe` 換成 `.venv/bin/python` 即可。
 
 4. 把 `docs/first-task.md` 開成 issue #1，然後照 `docs/runbook.md` 跑第一輪。
 
