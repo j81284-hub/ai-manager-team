@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -17,6 +18,16 @@ class FileStat(TypedDict):
     ext: str
     count: int
     bytes: int
+
+
+class DuplicateGroup(TypedDict):
+    """Statistics for one group of files with identical contents."""
+
+    bytes: int
+    count: int
+    wasted: int
+    sha256: str
+    paths: list[str]
 
 
 def format_size(num_bytes: int) -> str:
@@ -87,6 +98,74 @@ def collect_stats(
     ]
 
 
+def find_duplicates(
+    directory: str | os.PathLike[str],
+    min_size: int = 0,
+    exclude: Iterable[str] = (),
+) -> list[DuplicateGroup]:
+    """Find groups of files with identical contents below ``directory``."""
+    if min_size < 0:
+        raise ValueError("min_size must be a non-negative integer")
+    excluded = {_normalize_exclude(value) for value in exclude}
+    root = Path(directory)
+    if not root.exists():
+        raise FileNotFoundError(root)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+
+    by_size: dict[int, list[tuple[Path, str]]] = {}
+    for current, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if not (Path(current) / name).is_symlink()]
+        for filename in filenames:
+            path = Path(current) / filename
+            if path.is_symlink():
+                continue
+            ext = path.suffix.lower() or "(none)"
+            if ext in excluded:
+                continue
+            try:
+                size = path.stat(follow_symlinks=False).st_size
+            except OSError:
+                relative = path.relative_to(root).as_posix()
+                print(f"warning: cannot read: {relative}", file=sys.stderr)
+                continue
+            if size < min_size:
+                continue
+            relative = path.relative_to(root).as_posix()
+            by_size.setdefault(size, []).append((path, relative))
+
+    groups: dict[tuple[int, str], list[str]] = {}
+    for size, candidates in by_size.items():
+        if len(candidates) < 2:
+            continue
+        for path, relative in candidates:
+            digest = hashlib.sha256()
+            try:
+                with path.open("rb") as file:
+                    while chunk := file.read(1024 * 1024):
+                        digest.update(chunk)
+            except OSError:
+                print(f"warning: cannot read: {relative}", file=sys.stderr)
+                continue
+            groups.setdefault((size, digest.hexdigest()), []).append(relative)
+
+    result: list[DuplicateGroup] = []
+    for (size, sha256), paths in groups.items():
+        if len(paths) < 2:
+            continue
+        paths.sort()
+        result.append(
+            {
+                "bytes": size,
+                "count": len(paths),
+                "wasted": size * (len(paths) - 1),
+                "sha256": sha256,
+                "paths": paths,
+            }
+        )
+    return sorted(result, key=lambda group: (-group["wasted"], group["paths"][0]))
+
+
 SORT_KEYS = ("size", "count", "ext")
 
 
@@ -147,6 +226,24 @@ def format_table(stats: list[FileStat], human: bool = False) -> str:
     return "\n".join(lines)
 
 
+def format_duplicates(groups: list[DuplicateGroup], human: bool = False) -> str:
+    """Format duplicate groups and their total wasted space."""
+    blocks = []
+    for group in groups:
+        size = format_size(group["bytes"]) if human else f"{group['bytes']} bytes"
+        block = [
+            f"{group['count']} files, {size} each, sha256 {group['sha256'][:12]}",
+            *(f"  {path}" for path in group["paths"]),
+        ]
+        blocks.append("\n".join(block))
+    total_wasted = sum(group["wasted"] for group in groups)
+    if human:
+        summary = f"Duplicate groups: {len(groups)}, wasted: {format_size(total_wasted)}"
+    else:
+        summary = f"Duplicate groups: {len(groups)}, wasted bytes: {total_wasted}"
+    return "\n\n".join(blocks + [summary])
+
+
 def _positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -175,9 +272,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=_positive_int)
     parser.add_argument("--min-size", type=_non_negative_int, default=0)
     parser.add_argument("--exclude", type=_exclude_extension, action="append", default=[])
-    parser.add_argument("--sort", choices=SORT_KEYS, default="size")
+    parser.add_argument("--sort", choices=SORT_KEYS)
+    parser.add_argument("--duplicates", action="store_true")
     parser.add_argument("--human", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.duplicates and args.top is not None:
+        parser.error("--duplicates cannot be used with --top")
+    if args.duplicates and args.sort is not None:
+        parser.error("--duplicates cannot be used with --sort")
 
     if not args.directory.exists():
         print(f"error: path does not exist: {args.directory}", file=sys.stderr)
@@ -186,10 +289,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: not a directory: {args.directory}", file=sys.stderr)
         return 2
 
+    if args.duplicates:
+        groups = find_duplicates(args.directory, min_size=args.min_size, exclude=args.exclude)
+        if args.as_json:
+            print(
+                json.dumps(
+                    {
+                        "groups": groups,
+                        "total_groups": len(groups),
+                        "total_wasted": sum(group["wasted"] for group in groups),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(format_duplicates(groups, human=args.human))
+        return 0
+
     stats = apply_top(
         sort_stats(
             collect_stats(args.directory, min_size=args.min_size, exclude=args.exclude),
-            key=args.sort,
+            key=args.sort or "size",
         ),
         args.top,
     )
