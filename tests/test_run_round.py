@@ -225,3 +225,28 @@ def test_reviewer_fallback_is_configured_and_is_not_the_reviewer():
 
 def test_agent_failed_is_a_round_error():
     assert issubclass(run_round.AgentFailed, run_round.RoundError)
+
+
+def test_build_prompt_points_at_the_role_file_and_optional_notes():
+    plain = run_round.build_prompt({"command": ["x"]}, "reviewer.md")
+    assert plain.startswith("Read the file scripts/prompts/reviewer.md and follow it exactly.")
+    noted = run_round.build_prompt(
+        {"command": ["x"], "notes": "scripts/prompts/n.md"}, "reviewer.md"
+    )
+    assert noted.startswith("First read scripts/prompts/n.md")
+    assert "Then read the file scripts/prompts/reviewer.md and follow it exactly." in noted
+    # the stand-in agents and the round script find the role by this marker
+    assert "prompts/reviewer.md " in noted
+
+
+def test_every_notes_file_in_the_config_exists():
+    import json
+    from pathlib import Path
+
+    root = Path(run_round.ROOT)
+    raw = json.loads((root / "scripts" / "agents.json").read_text("utf-8"))
+    agents, _ = run_round.split_config(raw)
+    noted = {name: cfg["notes"] for name, cfg in agents.items() if cfg.get("notes")}
+    assert "claude" in noted
+    for path in noted.values():
+        assert (root / path).is_file()

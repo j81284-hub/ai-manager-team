@@ -24,6 +24,7 @@
       ]
     },
     "claude": {
+      "notes": "scripts/prompts/notes-claude.md",
       "command": [
         "claude",
         "--permission-mode", "acceptEdits",

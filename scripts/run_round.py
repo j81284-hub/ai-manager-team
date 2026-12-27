@@ -172,6 +172,20 @@ def missing_agents(agents: dict, roles: dict) -> dict[str, list[str]]:
     return missing
 
 
+def build_prompt(agent: dict, prompt_file: str) -> str:
+    """Build the one-line instruction an agent is started with."""
+    prompt = (
+        f"Read the file {PROMPTS_DIR}/{prompt_file} and follow it exactly. "
+        "The context for this run is in the .round folder."
+    )
+    if agent.get("notes"):
+        prompt = (
+            f"First read {agent['notes']}: it explains how to run commands in your "
+            f"environment. Then {prompt[0].lower()}{prompt[1:]}"
+        )
+    return prompt
+
+
 def changed_paths(porcelain: str) -> list[str]:
     """Extract paths from ``git status --porcelain`` output."""
     paths: list[str] = []
@@ -302,10 +316,7 @@ def run_agent(agents: dict, name: str, prompt_file: str) -> None:
     """
     if name not in agents:
         raise RoundError(f"unknown agent '{name}'; known: {', '.join(agents)}")
-    prompt = (
-        f"Read the file {PROMPTS_DIR}/{prompt_file} and follow it exactly. "
-        "The context for this run is in the .round folder."
-    )
+    prompt = build_prompt(agents[name], prompt_file)
     command = [*expand_command(agents[name]["command"]), prompt]
     command[0] = resolve(command[0])
     log(f"starting {name} with {prompt_file} (this can take several minutes)")
