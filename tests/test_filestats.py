@@ -547,6 +547,105 @@ def test_find_duplicates_groups_contents_and_sorts_paths_and_waste(tmp_path):
     ]
 
 
+def test_duplicates_cli_skips_file_when_stat_fails_and_leaves_no_group(
+    tmp_path, monkeypatch, capsys
+):
+    good = tmp_path / "good"
+    bad = tmp_path / "bad"
+    good.write_bytes(b"same")
+    bad.write_bytes(b"same")
+    original_stat = Path.stat
+    original_is_symlink = Path.is_symlink
+
+    def disappearing_stat(path, *args, **kwargs):
+        if path == bad:
+            raise FileNotFoundError(path)
+        return original_stat(path, *args, **kwargs)
+
+    def still_not_a_symlink(path):
+        if path == bad:
+            return False
+        return original_is_symlink(path)
+
+    monkeypatch.setattr(Path, "stat", disappearing_stat)
+    monkeypatch.setattr(Path, "is_symlink", still_not_a_symlink)
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Duplicate groups: 0, wasted bytes: 0\n"
+    assert captured.err == "warning: cannot read: bad\n"
+
+
+def test_duplicates_cli_keeps_other_group_when_nested_stat_fails(tmp_path, monkeypatch, capsys):
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    good_a = tmp_path / "good-a"
+    good_b = tmp_path / "good-b"
+    bad = nested / "bad"
+    for path in (good_a, good_b, bad):
+        path.write_bytes(b"same")
+    original_stat = Path.stat
+    original_is_symlink = Path.is_symlink
+
+    def disappearing_stat(path, *args, **kwargs):
+        if path == bad:
+            raise FileNotFoundError(path)
+        return original_stat(path, *args, **kwargs)
+
+    def still_not_a_symlink(path):
+        if path == bad:
+            return False
+        return original_is_symlink(path)
+
+    monkeypatch.setattr(Path, "stat", disappearing_stat)
+    monkeypatch.setattr(Path, "is_symlink", still_not_a_symlink)
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == (
+        "2 files, 4 bytes each, sha256 0967115f2813\n"
+        "  good-a\n"
+        "  good-b\n"
+        "\n"
+        "Duplicate groups: 1, wasted bytes: 4\n"
+    )
+    assert captured.err == "warning: cannot read: nested/bad\n"
+
+
+def test_find_duplicates_does_not_open_file_when_stat_fails(tmp_path, monkeypatch):
+    good_a = tmp_path / "good-a"
+    good_b = tmp_path / "good-b"
+    bad = tmp_path / "bad"
+    good_a.write_bytes(b"same")
+    good_b.write_bytes(b"same")
+    bad.write_bytes(b"same")
+    original_stat = Path.stat
+    original_is_symlink = Path.is_symlink
+    original_open = Path.open
+    opened = []
+
+    def disappearing_stat(path, *args, **kwargs):
+        if path == bad:
+            raise FileNotFoundError(path)
+        return original_stat(path, *args, **kwargs)
+
+    def still_not_a_symlink(path):
+        if path == bad:
+            return False
+        return original_is_symlink(path)
+
+    def tracking_open(path, *args, **kwargs):
+        opened.append(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", disappearing_stat)
+    monkeypatch.setattr(Path, "is_symlink", still_not_a_symlink)
+    monkeypatch.setattr(Path, "open", tracking_open)
+
+    assert find_duplicates(tmp_path)[0]["paths"] == ["good-a", "good-b"]
+    assert opened == [good_a, good_b]
+
+
 def test_find_duplicates_does_not_open_unique_sizes_and_reads_in_chunks(tmp_path, monkeypatch):
     (tmp_path / "unique").write_bytes(b"u")
     (tmp_path / "one.bin").write_bytes(b"a" * (1024 * 1024 + 1))
