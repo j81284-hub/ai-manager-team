@@ -18,7 +18,7 @@ cd $HOME\ai-manager-team
 1. 更新 `main`，開分支 `task/<編號>-<簡述>`。
 2. 啟動 author。author 只改檔案，並把 PR 內文寫到 `.round/`。
 3. 自動排版，跑本機三項檢查。沒過就把結果交回 author 修，最多 2 次。還是沒過，升級給 escalation 角色接手，同樣最多修 2 次。
-4. commit、push、開 PR，等 CI 綠燈。
+4. commit、push、開 PR，等 CI 綠燈。CI 失敗就把 CI 的輸出交回 author 修，最多 2 次；還是失敗，升級給 escalation 角色，同樣最多 2 次。
 5. 啟動 reviewer。reviewer 只讀，把意見寫到 `.round/review.md`，腳本貼到 PR 上。
 6. 有「必改」就交回 author 回覆與修正，再審一次，最多 2 輪。兩輪後仍有必改，escalation 角色會把裁決建議貼在 PR 上，然後腳本停下來等你裁決。
 7. 審查通過後，腳本檢查既有測試有沒有被刪改，再由 verifier 做合併前驗證，結果貼在 PR 上。
@@ -89,6 +89,7 @@ cd $HOME\ai-manager-team
 - 它不會合併任何東西。合併仍然只由董事長決定。
 - 只有對 repo 有寫入權限的人能貼標籤，而且 `run_round.py` 只接受 repo 擁有者開的 issue。別人開的 issue 就算被貼了標籤也會被略過。
 - 一次只跑一輪，多個排隊的 issue 會依編號由小到大依序跑。
+- 同一張 issue 可以重跑：重新貼上 `queued` 即可。新的一次會用新的分支名稱（結尾加上 `-2`、`-3`）開新的 PR，舊的 PR 請關掉。
 - 要停止就關掉視窗或按 Ctrl+C。正在跑的那一輪會中斷，下次啟動時會先把沒做完的本機改動清掉。
 
 ## 手動調度
