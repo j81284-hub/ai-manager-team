@@ -623,6 +623,15 @@ def test_find_duplicates_skips_unreadable_file_with_warning(tmp_path, monkeypatc
 
 
 def _fail_stat_after_symlink_check(monkeypatch, failing_path):
+    """Fail the size lookup after allowing ``Path.is_symlink()`` to run.
+
+    The first ``stat`` call comes from ``Path.is_symlink()`` through
+    ``lstat()`` and must succeed so traversal reaches the size lookup in
+    ``find_duplicates``. The second call is that size lookup, so it raises
+    ``FileNotFoundError``. This depends on pathlib's current call count; if a
+    future Python version changes how ``is_symlink()`` is implemented, update
+    this helper to match.
+    """
     original_stat = Path.stat
     stat_calls = 0
 
