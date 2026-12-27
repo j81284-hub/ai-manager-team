@@ -622,6 +622,80 @@ def test_find_duplicates_skips_unreadable_file_with_warning(tmp_path, monkeypatc
     assert "warning: cannot read: bad" in captured.err
 
 
+def _fail_stat_after_symlink_check(monkeypatch, failing_path):
+    original_stat = Path.stat
+    stat_calls = 0
+
+    def failing_stat(path, *args, **kwargs):
+        nonlocal stat_calls
+        if path == failing_path:
+            stat_calls += 1
+            if stat_calls == 2:
+                raise FileNotFoundError(failing_path)
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", failing_stat)
+
+
+def test_find_duplicates_skips_file_that_disappears_during_size_lookup(
+    tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "good").write_bytes(b"same")
+    failing_path = tmp_path / "bad"
+    failing_path.write_bytes(b"same")
+    _fail_stat_after_symlink_check(monkeypatch, failing_path)
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "Duplicate groups: 0, wasted bytes: 0\n"
+    assert captured.err == "warning: cannot read: bad\n"
+
+
+def test_find_duplicates_keeps_other_files_when_nested_file_disappears(
+    tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "good-a").write_bytes(b"same")
+    (tmp_path / "good-b").write_bytes(b"same")
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    failing_path = nested / "bad"
+    failing_path.write_bytes(b"same")
+    _fail_stat_after_symlink_check(monkeypatch, failing_path)
+
+    assert main([str(tmp_path), "--duplicates"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == (
+        "2 files, 4 bytes each, sha256 0967115f2813\n"
+        "  good-a\n"
+        "  good-b\n"
+        "\n"
+        "Duplicate groups: 1, wasted bytes: 4\n"
+    )
+    assert captured.err == "warning: cannot read: sub/bad\n"
+
+
+def test_find_duplicates_does_not_open_file_that_disappears_during_size_lookup(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "good-a").write_bytes(b"same")
+    (tmp_path / "good-b").write_bytes(b"same")
+    failing_path = tmp_path / "bad"
+    failing_path.write_bytes(b"same")
+    _fail_stat_after_symlink_check(monkeypatch, failing_path)
+    opened = []
+    original_open = Path.open
+
+    def tracking_open(path, *args, **kwargs):
+        opened.append(path.name)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+
+    find_duplicates(tmp_path)
+
+    assert sorted(opened) == ["good-a", "good-b"]
+
+
 def test_duplicates_cli_text_human_json_and_empty(tmp_path, capsys):
     (tmp_path / "a").write_bytes(b"x" * 1536)
     (tmp_path / "b").write_bytes(b"x" * 1536)
