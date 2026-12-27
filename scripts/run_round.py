@@ -632,6 +632,9 @@ def main(argv: list[str] | None = None) -> int:
             return reset_after_failure()
         return run_round(args)
     except RoundError as error:
+        # Kept on disk so watch.py can pass the reason on to someone who is not at this screen.
+        ROUND_DIR.mkdir(exist_ok=True)
+        (ROUND_DIR / "last-error.txt").write_text(str(error), encoding="utf-8")
         print(f"\n[round] STOPPED: {error}", file=sys.stderr)
         print(
             "[round] Nothing was merged. To discard this attempt and start over, run this "

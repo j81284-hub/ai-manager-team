@@ -67,6 +67,30 @@ winget install Anthropic.ClaudeCode
 
 因為接手者寫了程式，這一輪不做獨立驗證，最後一行會是 `DONE WITH CONCERNS`，請董事長自己多看一眼。這是預期的結果。
 
+## 用手機派工（不必坐在電腦前下指令）
+
+讓電腦自己等任務。在電腦上雙擊 `scripts\start-watch.bat`，或在 PowerShell 執行：
+
+```
+cd $HOME\ai-manager-team
+.venv\Scripts\python.exe scripts\watch.py
+```
+
+視窗開著的期間，它每分鐘檢查一次有沒有貼著 `queued` 標籤的 issue。有的話就把標籤換成 `running`，在同一個視窗裡跑 `run_round.py`，跑完在 issue 上留言回報，並把標籤換成：
+
+- `ready-to-merge`：跑完了，等董事長合併。留言會註明驗證有沒有疑慮。
+- `needs-attention`：審查不收斂，或中途停止。留言會附原因。
+
+所以派工的動作只剩一個：把 `queued` 標籤貼到 issue 上。可以在 GitHub 手機 App 上貼，也可以在對話裡請 Claude 開 issue 時一併貼上。
+
+要注意的事：
+
+- 電腦要開著、登入著，這個視窗不能關。腳本執行期間會要求 Windows 不要進入睡眠，但蓋上筆電或手動睡眠仍然會中斷。
+- 它不會合併任何東西。合併仍然只由董事長決定。
+- 只有對 repo 有寫入權限的人能貼標籤，而且 `run_round.py` 只接受 repo 擁有者開的 issue。別人開的 issue 就算被貼了標籤也會被略過。
+- 一次只跑一輪，多個排隊的 issue 會依編號由小到大依序跑。
+- 要停止就關掉視窗或按 Ctrl+C。正在跑的那一輪會中斷，下次啟動時會先把沒做完的本機改動清掉。
+
 ## 手動調度
 
 第一階段由你手動調度。每一輪大約 15 到 30 分鐘。
