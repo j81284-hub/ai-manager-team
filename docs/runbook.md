@@ -26,7 +26,7 @@ cd $HOME\ai-manager-team
 最後一行會是其中一種：
 
 - `DONE`：PR 可以合併了，後面附 PR 連結。你看過再按 Squash and merge。
-- `DONE WITH CONCERNS`：審查過了，但驗證有話要說，或這一輪發生過升級接手而沒有獨立驗證。先讀 PR 上的驗證說明再決定。
+- `DONE WITH CONCERNS`：審查過了，但驗證有話要說，或這一輪沒有做獨立驗證（發生過升級接手，或設定的 verifier 在那個視窗裡找不到）。先讀 PR 上的說明再決定。
 - `STOPPED`：腳本停下來了，後面會寫原因。什麼都沒有被合併。
 
 ### 升級與驗證需要 Claude Code
@@ -85,6 +85,7 @@ cd $HOME\ai-manager-team
 
 要注意的事：
 
+- 啟動時會列出這個視窗找得到哪些代理。出現 `WARNING: 'claude' was not found` 代表升級與驗證會被跳過：通常是這個視窗比 Claude Code 更早開啟，關掉它、開一個新視窗再啟動即可。
 - 電腦要開著、登入著，這個視窗不能關。腳本執行期間會要求 Windows 不要進入睡眠，但蓋上筆電或手動睡眠仍然會中斷。
 - 它不會合併任何東西。合併仍然只由董事長決定。
 - 只有對 repo 有寫入權限的人能貼標籤，而且 `run_round.py` 只接受 repo 擁有者開的 issue。別人開的 issue 就算被貼了標籤也會被略過。

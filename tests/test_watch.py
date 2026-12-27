@@ -127,3 +127,22 @@ def test_back_to_clean_main_refuses_foreign_changes(monkeypatch):
     monkeypatch.setattr(watch, "git", fake_git)
     with pytest.raises(watch.RoundError):
         watch.back_to_clean_main()
+
+
+def test_report_agents_warns_about_optional_and_refuses_without_required(monkeypatch, capsys):
+    agents = {"a": {"command": ["a"]}, "b": {"command": ["b"]}, "c": {"command": ["c"]}}
+    roles = {"author": "a", "reviewer": "b", "escalation": "c", "verifier": "c"}
+    monkeypatch.setattr(watch.run_round, "load_config", lambda: (agents, roles))
+
+    monkeypatch.setattr(
+        watch.run_round, "missing_agents", lambda *_: {"c": ["escalation", "verifier"]}
+    )
+    watch.report_agents()
+    out = capsys.readouterr().out
+    assert "agents ready: author=a, reviewer=b" in out
+    assert "WARNING: 'c' was not found" in out
+    assert "escalation, verifier" in out
+
+    monkeypatch.setattr(watch.run_round, "missing_agents", lambda *_: {"b": ["reviewer"]})
+    with pytest.raises(watch.RoundError):
+        watch.report_agents()

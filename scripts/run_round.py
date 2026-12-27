@@ -159,6 +159,15 @@ def next_free_branch(base: str, taken: set[str]) -> str:
     return f"{base}-{attempt}"
 
 
+def missing_agents(agents: dict, roles: dict) -> dict[str, list[str]]:
+    """Map each configured agent whose command is not on PATH to the roles it holds."""
+    missing: dict[str, list[str]] = {}
+    for role, name in roles.items():
+        if name in agents and not shutil.which(expand_command(agents[name]["command"])[0]):
+            missing.setdefault(name, []).append(role)
+    return missing
+
+
 def changed_paths(porcelain: str) -> list[str]:
     """Extract paths from ``git status --porcelain`` output."""
     paths: list[str] = []
@@ -679,6 +688,21 @@ def run_round(args: argparse.Namespace) -> int:
         outcome = parse_verify(read("verify.md"))
         gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "verify.md"))
         log(f"verification by {verifier}: {outcome}")
+    elif roles.get("verifier"):
+        # A verifier is configured but could not be used. Say so instead of
+        # letting a round without verification look like one that passed it.
+        wanted = roles["verifier"]
+        note = (
+            script_checks_markdown(removed)
+            + f"\n**No independent verification this round.** The verifier `{wanted}` could "
+            "not be used on the machine that ran this round (not found in that terminal, or "
+            "it already had another role). The chairman should read this PR more closely "
+            "than usual.\n"
+        )
+        write("script-checks.md", note)
+        gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "script-checks.md"))
+        log(f"the verifier '{wanted}' was not available, so this round was not verified")
+        outcome = "concerns"
     elif removed:
         gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "script-checks.md"))
         log("script checks found changed existing tests; posted them on the PR")

@@ -198,3 +198,16 @@ def test_next_free_branch_numbers_later_attempts():
     assert run_round.next_free_branch("task/5-x", {"task/5-x"}) == "task/5-x-2"
     assert run_round.next_free_branch("task/5-x", {"task/5-x", "task/5-x-2"}) == "task/5-x-3"
     assert run_round.next_free_branch("task/5-x", {"task/5-x-2"}) == "task/5-x"
+
+
+def test_missing_agents_lists_roles_whose_command_is_not_on_path(monkeypatch):
+    agents = {
+        "a": {"command": ["tool-a"]},
+        "b": {"command": ["tool-b", "-p"]},
+        "c": {"command": ["{python}", "x.py"]},
+    }
+    roles = {"author": "a", "reviewer": "c", "escalation": "b", "verifier": "b"}
+    monkeypatch.setattr(run_round.shutil, "which", lambda cmd: None if cmd == "tool-b" else cmd)
+    assert run_round.missing_agents(agents, roles) == {"b": ["escalation", "verifier"]}
+    monkeypatch.setattr(run_round.shutil, "which", lambda cmd: cmd)
+    assert run_round.missing_agents(agents, roles) == {}

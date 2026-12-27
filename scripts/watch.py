@@ -46,10 +46,10 @@ LABELS = {
 
 # run_round.py exit code -> (label, what to tell the chairman)
 OUTCOMES = {
-    0: (READY, "這一輪跑完了，審查與合併前驗證都通過。"),
+    0: (READY, "這一輪跑完了，審查通過，沒有待處理的疑慮。驗證的內容在 PR 的留言裡。"),
     4: (
         READY,
-        "這一輪跑完了，審查通過，但驗證有疑慮或這一輪沒有獨立驗證。合併前請先看 PR 上的說明。",
+        "這一輪跑完了，審查通過，但驗證有疑慮，或這一輪沒有做獨立驗證。合併前請先看 PR 上的說明。",
     ),
     3: (ATTENTION, "兩輪審查後仍有必改項目，需要董事長裁決。"),
 }
@@ -95,6 +95,26 @@ def keep_awake() -> None:
 
     es_continuous, es_system_required = 0x80000000, 0x00000001
     ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | es_system_required)
+
+
+def report_agents() -> None:
+    """Say which agents this terminal can start, before any round depends on them."""
+    agents, roles = run_round.load_config()
+    missing = run_round.missing_agents(agents, roles)
+    required = [name for name, held in missing.items() if {"author", "reviewer"} & set(held)]
+    if required:
+        raise RoundError(
+            f"{', '.join(required)} not found in this terminal; rounds cannot run. "
+            "Open a new terminal window and start watch.py again"
+        )
+    ready = ", ".join(f"{role}={name}" for role, name in roles.items() if name not in missing)
+    log(f"watch: agents ready: {ready}")
+    for name, held in missing.items():
+        log(
+            f"watch: WARNING: '{name}' was not found in this terminal, so these steps will be "
+            f"skipped: {', '.join(held)}. If it is installed, open a NEW terminal window and "
+            "start watch.py again"
+        )
 
 
 def ensure_labels() -> None:
@@ -182,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         owner = repo.split("/", 1)[0]
         ensure_labels()
         back_to_clean_main()
+        report_agents()
     except RoundError as error:
         print(f"[round] watch: cannot start: {error}", file=sys.stderr)
         return 2
