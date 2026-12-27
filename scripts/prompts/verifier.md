@@ -17,16 +17,6 @@
 - 不要執行 git 的 commit、push、switch、checkout，不要呼叫 `gh`，不要連網。
 - 能自己驗證的就自己驗證，不要只引用別人的結果。照 `AGENTS.md` 的方式執行；跑不起來就註明，並以 `.round/checks.txt` 為準。
 
-## 執行指令的寫法
-
-你被預先核准執行的指令只有專案虛擬環境的 Python，而且比對的是指令的字面寫法。請用 Bash 工具，照下面的寫法（正斜線），一次只下一個指令：
-
-- `.venv/Scripts/python.exe -m pytest`
-
-不要用 PowerShell 工具執行，也不要用反斜線的寫法：實測在這個專案會被拒絕。
-
-`-m ruff check .`、`-m ruff format --check .`、`-m teamlab.filestats <參數>` 同理。指令開頭不要加 `cd`，不要用 `&&`、`;`、`|` 把指令串起來，也不要改用系統的 `python`、`pytest`、`ruff`。其他寫法會被自動拒絕。被拒絕時換成上面的寫法再試一次；還是不行才註明跑不起來。
-
 ## 要確認的事
 
 1. **驗收條件**：對照 `.round/issue.md` 逐條確認。至少親自執行並觀察兩項實際行為，優先挑邊界情況和規格裡容易做錯的地方。
