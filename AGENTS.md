@@ -55,6 +55,7 @@
 - 腳本負責所有 git 與 GitHub 操作：開分支、commit、push、開 PR、貼審查意見與回覆、等 CI。
 - 代理只在工作目錄裡改檔案（author）或只讀（reviewer），並把產出寫到 `.round/`。不要執行 git 的 commit、push、switch、checkout，不要呼叫 `gh`，不要連網。
 - 本機三項檢查由腳本在 commit 前再跑一次當作關卡。沒過會把輸出放在 `.round/checks.txt` 交回 author 修正，最多 2 次。2 次後仍沒過，交給 escalation 角色接手，同樣最多修 2 次。
+- 本機檢查通過但 push 之後 CI 失敗時，腳本會把 CI 的輸出放在 `.round/ci-failure.txt` 交回 author 修正，最多 2 次；仍然失敗就交給 escalation 角色，同樣最多 2 次。本機是 Windows、CI 是 Linux，程式與測試都不得依賴只在其中一個系統成立的行為（例如檔案列出的順序）。
 - 審查通過後，腳本會檢查既有測試有沒有被刪改，再由 verifier 做合併前驗證，結果貼在 PR 上。
 - 兩輪舉證後仍有必改時，escalation 角色把爭點與查證結果整理成裁決建議貼在 PR 上。裁決權仍在董事長。
 - 腳本偵測到受保護的檔案被修改（`AGENTS.md`、`.github/`、`scripts/`、`pyproject.toml`、`.gitignore`、`.gitattributes`），或 reviewer 動了任何檔案，就會中止這一輪。

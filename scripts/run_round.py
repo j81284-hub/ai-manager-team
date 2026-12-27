@@ -51,6 +51,8 @@ CHECKS = (
 )
 
 MAX_FIX_ATTEMPTS = 2
+MAX_CI_FIX_ATTEMPTS = 2
+CI_LOG_MAX_CHARS = 20_000
 CI_POLL_SECONDS = 15
 # GitHub needs a moment to register checks for a new push; polling sooner can
 # read the previous commit's result.
@@ -61,6 +63,10 @@ AGENT_TIMEOUT_SECONDS = 30 * 60
 
 class RoundError(RuntimeError):
     """A condition that stops the round and needs the chairman."""
+
+
+class CIFailed(RoundError):
+    """CI reported a failure for the pull request's latest commit."""
 
 
 # --------------------------------------------------------------------------
@@ -141,6 +147,16 @@ def script_checks_markdown(removed: list[str]) -> str:
 def expand_command(command: list[str]) -> list[str]:
     """Replace the ``{python}`` placeholder with the interpreter running this script."""
     return [sys.executable if part == "{python}" else part for part in command]
+
+
+def next_free_branch(base: str, taken: set[str]) -> str:
+    """Return ``base``, or ``base-2``, ``base-3``... when earlier attempts used the name."""
+    if base not in taken:
+        return base
+    attempt = 2
+    while f"{base}-{attempt}" in taken:
+        attempt += 1
+    return f"{base}-{attempt}"
 
 
 def changed_paths(porcelain: str) -> list[str]:
@@ -399,9 +415,78 @@ def wait_for_ci(pr: int) -> None:
             log("CI passed")
             return
         if state == "fail":
-            raise RoundError(f"CI failed on PR #{pr}; open the PR to see the log")
+            raise CIFailed(f"CI failed on PR #{pr}; open the PR to see the log")
         time.sleep(CI_POLL_SECONDS)
     raise RoundError(f"CI on PR #{pr} did not finish within {CI_TIMEOUT_SECONDS // 60} min")
+
+
+def tail_text(text: str, max_chars: int = CI_LOG_MAX_CHARS) -> str:
+    """Keep the end of a long log, where the failure is, cut at a line boundary."""
+    if len(text) <= max_chars:
+        return text
+    kept = text[-max_chars:]
+    return "[... earlier output cut ...]\n" + kept[kept.find("\n") + 1 :]
+
+
+def ci_failure_log(branch: str) -> str:
+    """Fetch the failed steps' output of the CI run for the current commit."""
+    sha = git("rev-parse", "HEAD").strip()
+    raw = gh(
+        "run", "list", "--branch", branch, "--limit", "10",
+        "--json", "databaseId,headSha,conclusion", check=False,
+    ).strip()  # fmt: skip
+    runs = json.loads(raw) if raw.startswith("[") else []
+    failed = [run for run in runs if run["headSha"] == sha and run["conclusion"] == "failure"]
+    if not failed:
+        return f"The CI log for commit {sha} could not be found. Open the PR to read it.\n"
+    log_text = gh("run", "view", str(failed[0]["databaseId"]), "--log-failed", check=False)
+    if not log_text.strip():
+        return f"The CI log for commit {sha} was empty. Open the PR to read it.\n"
+    return tail_text(log_text)
+
+
+def wait_for_green_ci(
+    agents: dict, acting: str, escalation: str | None, pr: int, branch: str, issue: int
+) -> str:
+    """Wait for CI; when it fails, hand its log back to be fixed.
+
+    The local checks already passed, so a CI failure usually means the code or a
+    test depends on the machine it ran on. ``acting`` gets MAX_CI_FIX_ATTEMPTS
+    tries, then the escalation agent (if any) gets the same. Returns the name of
+    the agent whose commit CI finally accepted.
+    """
+    fixer = acting
+    attempts = 0
+    while True:
+        try:
+            wait_for_ci(pr)
+            return fixer
+        except CIFailed:
+            pass
+        if attempts >= MAX_CI_FIX_ATTEMPTS:
+            if escalation and fixer != escalation:
+                log(f"{fixer} could not get CI green; escalating to {escalation}")
+                fixer, attempts = escalation, 0
+            else:
+                raise RoundError(
+                    f"CI still fails on PR #{pr} after {MAX_CI_FIX_ATTEMPTS} fix attempts "
+                    f"by {fixer}; see .round/ci-failure.txt and the PR"
+                )
+        attempts += 1
+        write("ci-failure.txt", ci_failure_log(branch))
+        note = ROUND_DIR / "ci-fix.md"
+        if note.exists():
+            note.unlink()
+        log(f"CI failed, asking {fixer} to fix (attempt {attempts}/{MAX_CI_FIX_ATTEMPTS})")
+        fixer = author_until_green(
+            agents, fixer, "author-ci-fix.md", escalation if fixer == acting else None
+        )
+        read("ci-fix.md")
+        if not commit_and_push(branch, f"Fix CI failure (#{issue})\n\nFixed-by: {fixer}"):
+            raise RoundError(
+                f"CI failed on PR #{pr} and {fixer} changed nothing; see .round/ci-failure.txt"
+            )
+        gh("pr", "comment", str(pr), "--body-file", str(note))
 
 
 def write_context(**fields: object) -> None:
@@ -451,7 +536,15 @@ def run_round(args: argparse.Namespace) -> int:
             f"owner {owner}; only the owner's issues are treated as tasks"
         )
 
-    branch = f"task/{args.issue}-{args.slug or slugify(issue['title'])}"
+    base = f"task/{args.issue}-{args.slug or slugify(issue['title'])}"
+    local = git("branch", "--list", f"task/{args.issue}-*", "--format", "%(refname:short)")
+    remote = git("ls-remote", "--heads", "origin", f"task/{args.issue}-*")
+    taken = set(local.split()) | {
+        line.split("refs/heads/", 1)[1] for line in remote.splitlines() if "refs/heads/" in line
+    }
+    branch = next_free_branch(base, taken)
+    if branch != base:
+        log(f"an earlier attempt already used {base}; this attempt uses {branch}")
     log(f"issue #{args.issue}: {issue['title']}")
     log(f"author={author} reviewer={reviewer} branch={branch}")
     log(f"escalation={escalation or 'none'} verifier={verifier or 'none'}")
@@ -487,7 +580,12 @@ def run_round(args: argparse.Namespace) -> int:
     )  # fmt: skip
     pr = pr_number_from_url(pr_url)
     log(f"opened PR #{pr}")
-    wait_for_ci(pr)
+    acting = escalated_to or author
+    fixer = wait_for_green_ci(
+        agents, acting, None if escalated_to else escalation, pr, branch, args.issue
+    )
+    if fixer != acting:
+        escalated_to = fixer
 
     # --- review / reply loop --------------------------------------------
     verdict = "blocking"
@@ -530,11 +628,16 @@ def run_round(args: argparse.Namespace) -> int:
         pushed = commit_and_push(branch, f"Address review round {review_round} (#{args.issue})")
         gh("pr", "comment", str(pr), "--body-file", str(reply_file))
         if pushed:
-            wait_for_ci(pr)
+            acting = escalated_to or author
+            fixer = wait_for_green_ci(
+                agents, acting, None if escalated_to else escalation, pr, branch, args.issue
+            )
+            if fixer != acting:
+                escalated_to = fixer
 
     url = f"https://github.com/{repo}/pull/{pr}"
     if escalated_to:
-        log(f"note: {author} got stuck on the local checks and {escalated_to} took over")
+        log(f"note: {author} got stuck on the checks and {escalated_to} took over")
 
     # --- still blocking: ask for advice, then hand to the chairman -------
     if verdict != "clean":

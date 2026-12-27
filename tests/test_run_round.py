@@ -159,3 +159,42 @@ def test_drill_agent_is_never_a_default_role():
     agents, roles = run_round.split_config(raw)
     assert "drill-stuck" in agents
     assert "drill-stuck" not in roles.values()
+
+
+def test_tail_text_keeps_the_end_at_a_line_boundary():
+    assert run_round.tail_text("short", 100) == "short"
+    text = "".join(f"line {n}\n" for n in range(100))
+    kept = run_round.tail_text(text, 50)
+    assert kept.startswith("[... earlier output cut ...]\nline ")
+    assert kept.endswith("line 99\n")
+    assert len(kept) < 50 + 40
+
+
+def test_ci_failure_log_picks_the_failed_run_of_the_current_commit(monkeypatch):
+    import json
+
+    runs = [
+        {"databaseId": 3, "headSha": "new", "conclusion": "failure"},
+        {"databaseId": 2, "headSha": "old", "conclusion": "failure"},
+        {"databaseId": 1, "headSha": "new", "conclusion": "success"},
+    ]
+    asked = []
+
+    def fake_gh(*args, check=True):
+        asked.append(args[:3])
+        return json.dumps(runs) if args[:2] == ("run", "list") else "FAILED test_x\n"
+
+    monkeypatch.setattr(run_round, "git", lambda *args, check=True: "new\n")
+    monkeypatch.setattr(run_round, "gh", fake_gh)
+    assert run_round.ci_failure_log("task/1-x") == "FAILED test_x\n"
+    assert asked[-1] == ("run", "view", "3")
+
+    runs.clear()
+    assert "could not be found" in run_round.ci_failure_log("task/1-x")
+
+
+def test_next_free_branch_numbers_later_attempts():
+    assert run_round.next_free_branch("task/5-x", set()) == "task/5-x"
+    assert run_round.next_free_branch("task/5-x", {"task/5-x"}) == "task/5-x-2"
+    assert run_round.next_free_branch("task/5-x", {"task/5-x", "task/5-x-2"}) == "task/5-x-3"
+    assert run_round.next_free_branch("task/5-x", {"task/5-x-2"}) == "task/5-x"

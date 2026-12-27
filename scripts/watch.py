@@ -107,7 +107,7 @@ def relabel(issue: int, add: str, remove: str) -> None:
 
 
 def back_to_clean_main() -> None:
-    """Leave the checkout where the next round can start."""
+    """Put the checkout on an up-to-date main, so the next round runs the latest scripts."""
     branch = git("branch", "--show-current").strip()
     dirty = bool(run_round.changed_paths(git("status", "--porcelain")))
     if dirty and branch.startswith("task/"):
@@ -117,6 +117,11 @@ def back_to_clean_main() -> None:
             f"the working tree on '{branch}' has changes this script did not make; "
             "commit or discard them, then start watch.py again"
         )
+    git("switch", "main")
+    before = git("rev-parse", "HEAD:scripts/watch.py").strip()
+    git("pull", "--ff-only")
+    if git("rev-parse", "HEAD:scripts/watch.py").strip() != before:
+        log("watch: scripts/watch.py changed on main; restart this window to use the new version")
 
 
 def run_issue(issue: int) -> int:
@@ -160,7 +165,6 @@ def poll_once(owner: str) -> int:
     for issue in queued:
         back_to_clean_main()
         run_issue(issue)
-        back_to_clean_main()
     return len(queued)
 
 

@@ -101,3 +101,29 @@ def test_outcome_comment_carries_the_failure_reason_clipped():
     assert "boom '''x'''" in text
     assert len(text) < watch.MAX_REASON_CHARS + 300
     assert "原因：" not in watch.outcome_comment(0, "u", "")
+
+
+def test_back_to_clean_main_updates_main_before_a_round(monkeypatch):
+    calls = []
+
+    def fake_git(*args, check=True):
+        calls.append(args)
+        if args[0] == "branch":
+            return "task/5-thing\n"
+        if args[0] == "rev-parse":
+            return "same\n"
+        return ""
+
+    monkeypatch.setattr(watch, "git", fake_git)
+    watch.back_to_clean_main()
+    assert ("switch", "main") in calls
+    assert calls.index(("switch", "main")) < calls.index(("pull", "--ff-only"))
+
+
+def test_back_to_clean_main_refuses_foreign_changes(monkeypatch):
+    def fake_git(*args, check=True):
+        return "main\n" if args[0] == "branch" else " M README.md\n"
+
+    monkeypatch.setattr(watch, "git", fake_git)
+    with pytest.raises(watch.RoundError):
+        watch.back_to_clean_main()
