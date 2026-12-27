@@ -65,6 +65,10 @@ class RoundError(RuntimeError):
     """A condition that stops the round and needs the chairman."""
 
 
+class AgentFailed(RoundError):
+    """An agent could not be started, timed out, or exited with an error."""
+
+
 class CIFailed(RoundError):
     """CI reported a failure for the pull request's latest commit."""
 
@@ -308,11 +312,11 @@ def run_agent(agents: dict, name: str, prompt_file: str) -> None:
     try:
         result = subprocess.run(command, cwd=ROOT, check=False, timeout=AGENT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as error:
-        raise RoundError(
+        raise AgentFailed(
             f"{name} did not finish within {AGENT_TIMEOUT_SECONDS // 60} min"
         ) from error
     if result.returncode != 0:
-        raise RoundError(f"{name} exited with code {result.returncode}")
+        raise AgentFailed(f"{name} exited with code {result.returncode}")
 
 
 def run_checks() -> tuple[bool, str]:
@@ -520,6 +524,9 @@ def run_round(args: argparse.Namespace) -> int:
         raise RoundError("author and reviewer must be different agents")
     escalation = optional_agent(agents, roles.get("escalation"), "escalation", (author,))
     verifier = optional_agent(agents, roles.get("verifier"), "verifier", (author, reviewer))
+    stand_in = optional_agent(
+        agents, roles.get("reviewer_fallback"), "reviewer_fallback", (author, reviewer)
+    )
     for module in ("ruff", "pytest"):
         probe = subprocess.run([sys.executable, "-m", module, "--version"], capture_output=True)
         if probe.returncode != 0:
@@ -557,6 +564,7 @@ def run_round(args: argparse.Namespace) -> int:
     log(f"issue #{args.issue}: {issue['title']}")
     log(f"author={author} reviewer={reviewer} branch={branch}")
     log(f"escalation={escalation or 'none'} verifier={verifier or 'none'}")
+    log(f"reviewer_fallback={stand_in or 'none'}")
 
     if ROUND_DIR.exists():
         shutil.rmtree(ROUND_DIR)
@@ -574,6 +582,7 @@ def run_round(args: argparse.Namespace) -> int:
 
     # --- author --------------------------------------------------------
     escalated_to = None
+    replaced_reviewer = None
     fixer = author_until_green(agents, author, "author.md", escalation)
     if fixer != author:
         escalated_to = fixer
@@ -612,7 +621,30 @@ def run_round(args: argparse.Namespace) -> int:
         review_file = ROUND_DIR / "review.md"
         if review_file.exists():
             review_file.replace(ROUND_DIR / "review-prev.md")
-        run_agent(agents, reviewer, "reviewer.md")
+        try:
+            run_agent(agents, reviewer, "reviewer.md")
+        except AgentFailed as error:
+            # The reviewer could not run at all (quota, crash, timeout). Let the
+            # stand-in review instead of losing the whole round, unless it wrote
+            # part of this PR.
+            guard_unchanged(f"the reviewer ({reviewer})")
+            if not stand_in or stand_in == reviewer or stand_in == escalated_to:
+                raise
+            log(f"the reviewer could not run ({error}); {stand_in} reviews this round instead")
+            replaced_reviewer, reviewer = reviewer, stand_in
+            if escalation == reviewer:
+                # It cannot take the code over and review it too.
+                escalation = None
+            write_context(
+                issue=args.issue,
+                branch=branch,
+                author=author,
+                taken_over_by=escalated_to or "nobody",
+                reviewer=reviewer,
+                review_round=f"{review_round} of {args.max_review_rounds}",
+                pr=pr,
+            )
+            run_agent(agents, reviewer, "reviewer.md")
         guard_unchanged(f"the reviewer ({reviewer})")
         review = read("review.md")
         verdict = parse_verdict(review)
@@ -647,6 +679,8 @@ def run_round(args: argparse.Namespace) -> int:
     url = f"https://github.com/{repo}/pull/{pr}"
     if escalated_to:
         log(f"note: {author} got stuck on the checks and {escalated_to} took over")
+    if replaced_reviewer:
+        log(f"note: {replaced_reviewer} could not review, so {reviewer} reviewed instead")
 
     # --- still blocking: ask for advice, then hand to the chairman -------
     if verdict != "clean":
@@ -669,18 +703,29 @@ def run_round(args: argparse.Namespace) -> int:
     removed = removed_test_lines(read("diff.patch"))
     write("script-checks.md", script_checks_markdown(removed))
     outcome = "concerns" if removed else "pass"
-    if verifier and verifier == escalated_to:
-        # The verifier ended up writing part of this PR, so it cannot also be
-        # the independent check on it.
+    if verifier and verifier in (escalated_to, reviewer):
+        # The verifier ended up writing or reviewing this PR, so it cannot also
+        # be the independent check on it.
+        if verifier == reviewer:
+            why = (
+                f"`{verifier}` stood in as reviewer because `{replaced_reviewer}` could not "
+                "run, so it did not also verify the PR it reviewed."
+            )
+            did = "reviewed"
+        else:
+            why = (
+                f"`{verifier}` took over as author after the original author got stuck, so "
+                "it did not verify its own work."
+            )
+            did = "wrote part of"
         note = (
             script_checks_markdown(removed)
-            + f"\n**No independent verification this round.** `{verifier}` took over as "
-            "author after the original author got stuck, so it did not verify its own work. "
+            + f"\n**No independent verification this round.** {why} "
             "The chairman should read this PR more closely than usual.\n"
         )
         write("script-checks.md", note)
         gh("pr", "comment", str(pr), "--body-file", str(ROUND_DIR / "script-checks.md"))
-        log(f"{verifier} wrote part of this PR, so it was not used as the verifier")
+        log(f"{verifier} {did} this PR, so it was not used as the verifier")
         outcome = "concerns"
     elif verifier:
         run_agent(agents, verifier, "verifier.md")
