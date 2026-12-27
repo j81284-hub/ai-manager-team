@@ -96,3 +96,16 @@ python -m teamlab.filestats <資料夾路徑> [--json] [--top N] [--min-size BYT
 ```powershell
 python -m teamlab.filestats <資料夾路徑> --duplicates [--json] [--human] [--min-size BYTES] [--exclude EXT]... [--ext EXT]...
 ```
+
+## integrate
+
+`teamlab.integrate` 提供純 Python 的數值定積分函式：`trapezoid`（複合梯形法）、`simpson`（複合 Simpson 1/3 法）與 `adaptive_simpson`（自適應 Simpson 法）。例如：
+
+```python
+import math
+
+from teamlab.integrate import adaptive_simpson
+
+result = adaptive_simpson(math.sin, 0, math.pi)
+print(result.value)  # 約 2.0
+```
