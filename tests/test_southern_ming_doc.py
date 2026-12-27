@@ -20,9 +20,8 @@ def _table_rows() -> list[list[str]]:
 
 
 def test_document_exists_and_has_required_sections() -> None:
-    text = DOCUMENT.read_text(encoding="utf-8")
-
     assert DOCUMENT.is_file()
+    text = DOCUMENT.read_text(encoding="utf-8")
     assert "## 一、稱帝者" in text
     assert "## 二、監國而未稱帝者" in text
     assert "## 三、存疑與爭議" in text
@@ -34,6 +33,7 @@ def test_first_section_has_exact_table_header() -> None:
 
     assert EXPECTED_HEADER in lines
     header_index = lines.index(EXPECTED_HEADER)
+    assert lines.index("## 一、稱帝者") < header_index < lines.index("## 二、監國而未稱帝者")
     assert lines[header_index + 1].startswith("| ")
     assert [cell.strip() for cell in lines[header_index].strip("|").split("|")] == [
         "稱呼",
