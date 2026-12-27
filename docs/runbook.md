@@ -19,7 +19,7 @@ cd $HOME\ai-manager-team
 2. 啟動 author。author 只改檔案，並把 PR 內文寫到 `.round/`。
 3. 自動排版，跑本機三項檢查。沒過就把結果交回 author 修，最多 2 次。還是沒過，升級給 escalation 角色接手，同樣最多修 2 次。
 4. commit、push、開 PR，等 CI 綠燈。CI 失敗就把 CI 的輸出交回 author 修，最多 2 次；還是失敗，升級給 escalation 角色，同樣最多 2 次。
-5. 啟動 reviewer。reviewer 只讀，把意見寫到 `.round/review.md`，腳本貼到 PR 上。
+5. 啟動 reviewer。reviewer 只讀，把意見寫到 `.round/review.md`，腳本貼到 PR 上。reviewer 完全跑不起來時（例如額度用完），改由 `reviewer_fallback` 指定的代理代審，這一輪就不做獨立驗證，結果會是 `DONE WITH CONCERNS`。
 6. 有「必改」就交回 author 回覆與修正，再審一次，最多 2 輪。兩輪後仍有必改，escalation 角色會把裁決建議貼在 PR 上，然後腳本停下來等你裁決。
 7. 審查通過後，腳本檢查既有測試有沒有被刪改，再由 verifier 做合併前驗證，結果貼在 PR 上。
 

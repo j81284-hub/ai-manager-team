@@ -2,6 +2,7 @@
   "roles": {
     "author": "codex",
     "reviewer": "agy",
+    "reviewer_fallback": "claude",
     "escalation": "claude",
     "verifier": "claude"
   },

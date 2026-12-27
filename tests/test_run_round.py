@@ -211,3 +211,17 @@ def test_missing_agents_lists_roles_whose_command_is_not_on_path(monkeypatch):
     assert run_round.missing_agents(agents, roles) == {"b": ["escalation", "verifier"]}
     monkeypatch.setattr(run_round.shutil, "which", lambda cmd: cmd)
     assert run_round.missing_agents(agents, roles) == {}
+
+
+def test_reviewer_fallback_is_configured_and_is_not_the_reviewer():
+    import json
+    from pathlib import Path
+
+    raw = json.loads((Path(run_round.ROOT) / "scripts" / "agents.json").read_text("utf-8"))
+    agents, roles = run_round.split_config(raw)
+    assert roles["reviewer_fallback"] in agents
+    assert roles["reviewer_fallback"] not in (roles["author"], roles["reviewer"])
+
+
+def test_agent_failed_is_a_round_error():
+    assert issubclass(run_round.AgentFailed, run_round.RoundError)
