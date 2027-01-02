@@ -58,6 +58,20 @@ CI_POLL_SECONDS = 15
 # read the previous commit's result.
 CI_SETTLE_SECONDS = float(os.environ.get("ROUND_CI_SETTLE_SECONDS", "20"))
 CI_TIMEOUT_SECONDS = 15 * 60
+
+# The step a round is at, shown on the issue as a "phase:<name>" label so the
+# office board (board/index.html) can tell who has the task right now.
+PHASE_PREFIX = "phase:"
+PHASE_COLOR = "c5def5"
+PHASES = {
+    "author": "The author is writing",
+    "checks": "Local checks are running",
+    "fix": "The author is fixing check, CI or review findings",
+    "ci": "Waiting for CI",
+    "review": "The reviewer is reading",
+    "escalation": "The escalation agent has the work",
+    "verify": "The verifier is checking before merge",
+}
 AGENT_TIMEOUT_SECONDS = 30 * 60
 
 
@@ -219,6 +233,23 @@ def pr_number_from_url(text: str) -> int:
     return int(match.group(1))
 
 
+def phase_edit_args(issue: int, old: str | None, new: str | None) -> list[str]:
+    """Build the ``gh issue edit`` arguments that swap one phase label for another."""
+    args = ["issue", "edit", str(issue)]
+    if old:
+        args += ["--remove-label", PHASE_PREFIX + old]
+    if new:
+        args += ["--add-label", PHASE_PREFIX + new]
+    return args
+
+
+def work_phase(agent: str, escalation: str | None, first: bool) -> str:
+    """Name the phase for an agent that is changing files."""
+    if escalation and agent == escalation:
+        return "escalation"
+    return "author" if first else "fix"
+
+
 def summarize_checks(checks: list[dict]) -> str:
     """Reduce ``gh pr checks --json bucket`` rows to pass / fail / pending."""
     if not checks:
@@ -281,6 +312,49 @@ def read(name: str) -> str:
     if not path.exists():
         raise RoundError(f"expected the agent to write .round/{name}, but it is missing")
     return path.read_text(encoding="utf-8")
+
+
+# What set_phase() needs to remember between calls: which issue this round is
+# for, which phase label it carries now, and who the escalation agent is.
+_phase: dict = {"issue": None, "name": None, "escalation": None, "warned": False}
+
+
+def set_phase(name: str | None) -> None:
+    """Move the issue's phase label to ``name`` (None removes it).
+
+    The label only feeds the office board. A label that cannot be changed must
+    never stop a round, so failures are logged once and otherwise ignored.
+    """
+    issue = _phase["issue"]
+    if issue is None or name == _phase["name"]:
+        return
+    args = phase_edit_args(issue, _phase["name"], name)
+    try:
+        try:
+            gh(*args)
+        except RoundError:
+            if not name:
+                raise
+            # Most likely the label does not exist in this repo yet.
+            gh(
+                "label", "create", PHASE_PREFIX + name,
+                "--color", PHASE_COLOR, "--description", PHASES[name], "--force",
+            )  # fmt: skip
+            gh(*args)
+    except RoundError as error:
+        if not _phase["warned"]:
+            log(f"could not update the phase label on issue #{issue}; the board may lag ({error})")
+            _phase["warned"] = True
+        return
+    _phase["name"] = name
+
+
+def start_phases(issue: int, labels: list[str], escalation: str | None) -> None:
+    """Begin tracking phases for ``issue``, clearing labels a killed round left behind."""
+    _phase.update(issue=issue, name=None, escalation=escalation, warned=False)
+    for stale in [label for label in labels if label.startswith(PHASE_PREFIX)]:
+        _phase["name"] = stale[len(PHASE_PREFIX) :]
+        set_phase(None)
 
 
 # --------------------------------------------------------------------------
@@ -384,11 +458,13 @@ def author_until_green(
     escalation agent (if any) takes the work over and gets the same number of
     tries. Returns the name of the agent whose work finally passed.
     """
+    set_phase(work_phase(author, _phase["escalation"], first_prompt == "author.md"))
     run_agent(agents, author, first_prompt)
     fixer = author
     attempts = 0
     while True:
         guard_protected()
+        set_phase("checks")
         passed, output = run_checks()
         write("checks.txt", output)
         if passed:
@@ -396,11 +472,13 @@ def author_until_green(
         if attempts < MAX_FIX_ATTEMPTS:
             attempts += 1
             log(f"checks failed, asking {fixer} to fix (attempt {attempts}/{MAX_FIX_ATTEMPTS})")
+            set_phase(work_phase(fixer, _phase["escalation"], False))
             run_agent(agents, fixer, "author-fix.md")
             continue
         if escalation and fixer != escalation:
             log(f"{fixer} could not get the checks green; escalating to {escalation}")
             fixer, attempts = escalation, 0
+            set_phase("escalation")
             run_agent(agents, fixer, "escalation.md")
             continue
         who = f" by {fixer} after escalation" if fixer != author else ""
@@ -430,6 +508,7 @@ def commit_and_push(branch: str, message: str) -> bool:
 
 def wait_for_ci(pr: int) -> None:
     log(f"waiting for CI on PR #{pr}")
+    set_phase("ci")
     time.sleep(CI_SETTLE_SECONDS)
     deadline = time.monotonic() + CI_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -552,7 +631,9 @@ def run_round(args: argparse.Namespace) -> int:
     git("switch", "main")
     git("pull", "--ff-only")
 
-    issue = json.loads(gh("issue", "view", str(args.issue), "--json", "title,body,state,author"))
+    issue = json.loads(
+        gh("issue", "view", str(args.issue), "--json", "title,body,state,author,labels")
+    )
     repo = gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").strip()
     owner = repo.split("/", 1)[0]
     if issue["state"] != "OPEN":
@@ -581,6 +662,7 @@ def run_round(args: argparse.Namespace) -> int:
         shutil.rmtree(ROUND_DIR)
     ROUND_DIR.mkdir()
     git("switch", "-c", branch)
+    start_phases(args.issue, [label["name"] for label in issue.get("labels", [])], escalation)
     write("issue.md", f"# {issue['title']}\n\n{issue['body']}\n")
     write_context(
         issue=args.issue,
@@ -632,6 +714,7 @@ def run_round(args: argparse.Namespace) -> int:
         review_file = ROUND_DIR / "review.md"
         if review_file.exists():
             review_file.replace(ROUND_DIR / "review-prev.md")
+        set_phase("review")
         try:
             run_agent(agents, reviewer, "reviewer.md")
         except AgentFailed as error:
@@ -698,6 +781,7 @@ def run_round(args: argparse.Namespace) -> int:
         if escalation and escalation == escalated_to:
             log(f"{escalation} wrote part of this PR, so it was not asked for ruling advice")
         elif escalation:
+            set_phase("escalation")
             run_agent(agents, escalation, "arbiter.md")
             guard_unchanged(f"the arbiter ({escalation})")
             read("advice.md")
@@ -739,6 +823,7 @@ def run_round(args: argparse.Namespace) -> int:
         log(f"{verifier} {did} this PR, so it was not used as the verifier")
         outcome = "concerns"
     elif verifier:
+        set_phase("verify")
         run_agent(agents, verifier, "verifier.md")
         guard_unchanged(f"the verifier ({verifier})")
         outcome = parse_verify(read("verify.md"))
@@ -825,6 +910,9 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    finally:
+        # However the round ended, nobody is working on the issue any more.
+        set_phase(None)
 
 
 if __name__ == "__main__":

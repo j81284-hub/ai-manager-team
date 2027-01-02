@@ -250,3 +250,91 @@ def test_every_notes_file_in_the_config_exists():
     assert "claude" in noted
     for path in noted.values():
         assert (root / path).is_file()
+
+
+def test_phase_edit_args_swaps_one_label_for_another():
+    assert run_round.phase_edit_args(7, None, "author") == [
+        "issue", "edit", "7", "--add-label", "phase:author",
+    ]  # fmt: skip
+    assert run_round.phase_edit_args(7, "author", "ci") == [
+        "issue", "edit", "7", "--remove-label", "phase:author", "--add-label", "phase:ci",
+    ]  # fmt: skip
+    assert run_round.phase_edit_args(7, "verify", None) == [
+        "issue", "edit", "7", "--remove-label", "phase:verify",
+    ]  # fmt: skip
+
+
+def test_work_phase_tells_the_author_from_a_fix_and_from_a_takeover():
+    assert run_round.work_phase("codex", "claude", first=True) == "author"
+    assert run_round.work_phase("codex", "claude", first=False) == "fix"
+    assert run_round.work_phase("claude", "claude", first=False) == "escalation"
+    assert run_round.work_phase("codex", None, first=False) == "fix"
+    assert set(run_round.PHASES) >= {"author", "fix", "escalation"}
+
+
+@pytest.fixture
+def phase_calls(monkeypatch):
+    """Record gh calls made by set_phase and start from a clean phase state."""
+    calls = []
+    monkeypatch.setattr(run_round, "gh", lambda *args, check=True: calls.append(args) or "")
+    monkeypatch.setattr(
+        run_round, "_phase", {"issue": None, "name": None, "escalation": None, "warned": False}
+    )
+    return calls
+
+
+def test_set_phase_does_nothing_until_a_round_has_started(phase_calls):
+    run_round.set_phase("author")
+    assert phase_calls == []
+
+
+def test_set_phase_moves_the_label_and_skips_repeats(phase_calls):
+    run_round.start_phases(12, ["queued", "running"], "claude")
+    run_round.set_phase("author")
+    run_round.set_phase("author")
+    run_round.set_phase("checks")
+    run_round.set_phase(None)
+    assert phase_calls == [
+        ("issue", "edit", "12", "--add-label", "phase:author"),
+        ("issue", "edit", "12", "--remove-label", "phase:author", "--add-label", "phase:checks"),
+        ("issue", "edit", "12", "--remove-label", "phase:checks"),
+    ]
+
+
+def test_start_phases_clears_a_label_left_by_a_killed_round(phase_calls):
+    run_round.start_phases(12, ["running", "phase:review"], None)
+    assert phase_calls == [("issue", "edit", "12", "--remove-label", "phase:review")]
+    assert run_round._phase["name"] is None
+
+
+def test_set_phase_creates_a_missing_label_then_retries(monkeypatch, phase_calls):
+    seen = []
+
+    def fake_gh(*args, check=True):
+        seen.append(args)
+        if args[:2] == ("issue", "edit") and len(seen) == 1:
+            raise RoundError("label not found")
+        return ""
+
+    monkeypatch.setattr(run_round, "gh", fake_gh)
+    run_round.start_phases(3, [], None)
+    run_round.set_phase("ci")
+    assert [call[:2] for call in seen] == [
+        ("issue", "edit"),
+        ("label", "create"),
+        ("issue", "edit"),
+    ]
+    assert seen[1][2] == "phase:ci"
+    assert run_round._phase["name"] == "ci"
+
+
+def test_set_phase_never_stops_a_round_when_github_refuses(monkeypatch, phase_calls, capsys):
+    def failing_gh(*args, check=True):
+        raise RoundError("no network")
+
+    monkeypatch.setattr(run_round, "gh", failing_gh)
+    run_round.start_phases(3, [], None)
+    run_round.set_phase("author")
+    run_round.set_phase("checks")
+    assert run_round._phase["name"] is None
+    assert capsys.readouterr().out.count("could not update the phase label") == 1
