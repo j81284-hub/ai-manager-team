@@ -27,6 +27,8 @@ Git repo + CI               共享狀態、驗收關卡
 | `docs/retros/` | 每一輪的回顧紀錄 |
 | `.github/workflows/ci.yml` | CI：lint、格式、測試 |
 | `.github/workflows/release.yml` | CD：打 `v*` tag 時建置並發佈到 GitHub Releases |
+| `.github/workflows/pages.yml` | CD：`board/` 有變動並合併到 `main` 時，部署辦公室看板到 GitHub Pages |
+| `board/index.html` | 辦公室看板：從 issue 標籤讀出每件任務現在在誰手上，手機可看 |
 | `.github/ISSUE_TEMPLATE/task.md` | 任務規格模板 |
 | `.github/pull_request_template.md` | PR 模板 |
 | `scripts/run_round.py` | 調度腳本：一個指令跑完一輪（author → 檢查 → PR → reviewer），停在合併之前 |
@@ -65,6 +67,23 @@ Git repo + CI               共享狀態、驗收關卡
    macOS 或 Linux 把 `.venv\Scripts\python.exe` 換成 `.venv/bin/python` 即可。
 
 4. 把 `docs/first-task.md` 開成 issue #1，然後照 `docs/runbook.md` 跑第一輪。
+
+## 辦公室看板
+
+網址：<https://j81284-hub.github.io/ai-manager-team/>（第一次要先到 Settings → Pages，把 Source 設成「GitHub Actions」）。
+
+看板只讀公開的 issue 標籤，不需要登入，也不會改任何東西：
+
+| 標籤 | 畫面 |
+|---|---|
+| `queued` | 待辦牆上多一張便利貼 |
+| `running` 加上 `phase:*` | 對應的角色開始工作，頭上顯示幾號任務、做到哪一步 |
+| `ready-to-merge` | 董事長桌上多一份文件，檯燈亮黃燈 |
+| `needs-attention` | 董事長桌上閃紅燈 |
+
+`phase:*` 由 `scripts/run_round.py` 在每一站自動更換（`author`、`checks`、`fix`、`ci`、`review`、`escalation`、`verify`），一輪結束時移除。標籤換不成功不會中斷那一輪，只是看板會慢一拍。
+
+網址後面加 `?demo` 可以看示範資料。
 
 ## 分支保護
 

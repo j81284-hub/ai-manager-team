@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 經理團辦公室</title>
+<meta name="claude:search" content="AI 經理團的卡通風辦公室看板。從 GitHub issue 的標籤讀出每一件任務現在在誰手上：作者、審查、驗證、CI，或是等董事長合併。畫面上方是會動的暖色辦公室，有落地窗、玻璃隔間和 Q 版角色，下方是任務清單。也可以叫做 agent 看板、任務看板、office board。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* 版面：手機直式一欄。上方暖色卡通辦公室（canvas 畫場景，HTML 疊文字），下方任務清單。深藍外框配暖色場景，單一主題。 */
+:root{
+  color-scheme:dark;
+  --ink:#171d2b; --panel:#222a3c; --line:#33405a; --paper:#f4ecd9; --muted:#9aa6bb;
+  --lamp:#f2b13c; --ok:#5fcf8b; --bad:#ef6a5b; --info:#7dbcff;
+  --body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  --pixel:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--ink);color:var(--paper);font-family:var(--body);font-size:15px;line-height:1.5}
+a{color:inherit}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:560px;margin:0 auto;padding:16px 16px 40px;display:flex;flex-direction:column;gap:14px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.top h1{margin:0;font-size:22px;font-weight:900;letter-spacing:.02em;text-wrap:balance}
+.top p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.live{display:flex;align-items:center;gap:8px}
+.chip{font-family:var(--pixel);font-size:11px;font-weight:700;letter-spacing:.06em;padding:4px 8px;border:1px solid var(--line);border-radius:4px;background:var(--panel);white-space:nowrap}
+.chip[data-mode="live"]{border-color:var(--ok);color:var(--ok)}
+.chip[data-mode="demo"]{border-color:var(--lamp);color:var(--lamp)}
+.chip[data-mode="error"]{border-color:var(--bad);color:var(--bad)}
+.refresh{border:1px solid var(--line);background:var(--panel);border-radius:4px;padding:3px 10px;font-size:13px;cursor:pointer}
+.refresh:hover{border-color:var(--muted)}
+</style>
+<div class="wrap">
+<header class="top">
+  <div>
+    <h1>AI 經理團辦公室</h1>
+    <p id="summary">讀取中…</p>
+  </div>
+  <div class="live">
+    <span class="chip" id="mode" data-mode="load">LOADING</span>
+    <button class="refresh" id="refresh" type="button">重新整理</button>
+  </div>
+</header>
+
+<style>
+.office{position:relative;border:3px solid #0d111b;border-radius:12px;overflow:hidden;background:#0d111b;box-shadow:0 10px 0 -4px #0d111b}
+.office canvas{display:block;width:100%;height:auto}
+.tag{position:absolute;transform:translate(0,0);font-size:10.5px;font-weight:700;line-height:1;padding:4px 7px;background:rgba(255,249,238,.94);color:#2b2740;border-radius:999px;box-shadow:0 1px 0 rgba(60,30,10,.35);white-space:nowrap;pointer-events:none}
+.tag small{font-weight:500;color:#6b6480;font-size:10px}
+.bubble{position:absolute;transform:translate(-50%,-100%);border:0;cursor:pointer;font-size:11px;font-weight:700;line-height:1.25;padding:4px 8px;border-radius:8px;background:#fffaf0;color:#1b2130;white-space:nowrap;box-shadow:0 2px 0 rgba(43,39,64,.55);text-decoration:none;display:block}
+.bubble::after{content:"";position:absolute;left:50%;bottom:-5px;margin-left:-4px;border:4px solid transparent;border-top-color:#fffaf0;border-bottom:0}
+.bubble b{font-weight:900;font-size:10.5px;margin-right:4px;font-variant-numeric:tabular-nums}
+.bubble[data-tone="ok"]{background:var(--ok)}   .bubble[data-tone="ok"]::after{border-top-color:var(--ok)}
+.bubble[data-tone="bad"]{background:var(--bad);color:#fff} .bubble[data-tone="bad"]::after{border-top-color:var(--bad)}
+.bubble[data-tone="info"]{background:var(--info)} .bubble[data-tone="info"]::after{border-top-color:var(--info)}
+.now{margin:0;padding:10px 12px;background:var(--panel);border-left:4px solid var(--lamp);border-radius:0 4px 4px 0;font-size:14px}
+</style>
+<section class="office" aria-label="辦公室現況">
+  <canvas id="scene" width="720" height="1000" role="img" aria-label="卡通風辦公室：董事長室、開發區、審查室、驗證室與 CI 機房"></canvas>
+  <div id="overlay"></div>
+</section>
+<p class="now" id="now" aria-live="polite">讀取中…</p>
+
+<style>
+.list{display:flex;flex-direction:column;gap:8px}
+.list h2{margin:6px 0 0;font-size:15px;font-weight:700}
+.task{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-left-width:4px;border-radius:4px;text-decoration:none}
+.task:hover{border-color:var(--muted)}
+.task .num{font-weight:700;font-size:12.5px;color:var(--muted);padding-top:2px;font-variant-numeric:tabular-nums}
+.task .title{font-weight:500;overflow-wrap:anywhere}
+.task .meta{grid-column:2;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--muted)}
+.pill{font-size:12px;font-weight:700;padding:1px 7px;border-radius:999px;border:1px solid currentColor}
+.task[data-state="running"]{border-left-color:var(--info)}   .task[data-state="running"] .pill{color:var(--info)}
+.task[data-state="queued"]{border-left-color:var(--lamp)}    .task[data-state="queued"] .pill{color:var(--lamp)}
+.task[data-state="ready"]{border-left-color:var(--ok)}       .task[data-state="ready"] .pill{color:var(--ok)}
+.task[data-state="attention"]{border-left-color:var(--bad)}  .task[data-state="attention"] .pill{color:var(--bad)}
+.task[data-state="backlog"] .pill,.task[data-state="openpr"] .pill{color:var(--muted)}
+.empty{color:var(--muted);font-size:14px;margin:0}
+.foot{color:var(--muted);font-size:12.5px;margin:6px 0 0}
+.foot code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--paper)}
+</style>
+<section class="list" id="list" aria-label="任務清單"></section>
+<p class="foot" id="foot"></p>
+</div>
+
+<script>
+"use strict";
+/* ---------- 設定 ---------- */
+const CFG = {
+  repo: "j81284-hub/ai-manager-team",
+  branch: "main",
+  pollMs: 90000, // 未登入的 GitHub API 每小時 60 次，90 秒一次約 40 次
+};
+const LABEL = { queued: "queued", running: "running", ready: "ready-to-merge", attention: "needs-attention" };
+const AGENT_NAME = { codex: "Codex", agy: "Antigravity", claude: "Claude" };
+const PHASE = {
+  author: { text: "撰寫中", at: "author" },
+  checks: { text: "本機檢查", at: "author" },
+  fix: { text: "依審查修正", at: "author" },
+  ci: { text: "CI 檢查中", at: "ci" },
+  review: { text: "審查中", at: "reviewer" },
+  escalation: { text: "升級接手", at: "verifier" },
+  verify: { text: "合併前驗證", at: "verifier" },
+};
+const STATE_TEXT = { running: "進行中", queued: "排隊中", ready: "等你合併", attention: "需要你處理", backlog: "尚未派工", openpr: "PR 開著" };
+
+/* ---------- 資料：GitHub → 任務 ---------- */
+function labelNames(item) {
+  return (item.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+}
+function linkedIssue(pr, issues) {
+  const m = /(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/i.exec(pr.body || "");
+  if (m) return Number(m[1]);
+  const same = issues.find((i) => i.title === pr.title);
+  return same ? same.number : null;
+}
+/* 把 /issues 的回傳（issue 與 PR 混在一起）整理成看板用的任務。純函式，方便測試。 */
+function derive(items) {
+  const issues = items.filter((i) => !i.pull_request);
+  const prs = items.filter((i) => i.pull_request);
+  const prByIssue = new Map();
+  const loosePrs = [];
+  for (const pr of prs) {
+    const n = linkedIssue(pr, issues);
+    if (n === null) loosePrs.push(pr);
+    else if (!prByIssue.has(n) || prByIssue.get(n).number < pr.number) prByIssue.set(n, pr);
+  }
+  const tasks = issues.map((i) => {
+    const names = labelNames(i);
+    const pr = prByIssue.get(i.number) || null;
+    // run_round.py 每換一站就換一個 phase: 標籤；手動跑（沒有 running 標籤）時也靠它判斷。
+    const p = names.find((n) => n.startsWith("phase:"));
+    const known = p && PHASE[p.slice(6)] ? p.slice(6) : null;
+    let state = "backlog", phase = null, exact = true;
+    if (names.includes(LABEL.attention)) state = "attention";
+    else if (names.includes(LABEL.ready)) state = "ready";
+    else if (known || names.includes(LABEL.running)) {
+      state = "running";
+      if (known) phase = known;
+      else { phase = pr ? "review" : "author"; exact = false; }
+    } else if (names.includes(LABEL.queued)) state = "queued";
+    return { num: i.number, title: i.title, url: i.html_url, state, phase, exact,
+             pr: pr ? { num: pr.number, url: pr.html_url } : null };
+  });
+  for (const pr of loosePrs) {
+    tasks.push({ num: pr.number, title: pr.title, url: pr.html_url, state: "openpr", phase: null, exact: true,
+                 pr: { num: pr.number, url: pr.html_url } });
+  }
+  const order = { attention: 0, running: 1, ready: 2, openpr: 3, queued: 4, backlog: 5 };
+  return tasks.sort((a, b) => order[a.state] - order[b.state] || a.num - b.num);
+}
+
+/* ---------- 示範資料（讀不到 GitHub 時使用，並明確標示） ---------- */
+const DEMO_PHASES = ["author", "checks", "ci", "review", "fix", "ci", "review", "verify"];
+function demoItems(step) {
+  const k = step % (DEMO_PHASES.length + 2);
+  const done = k >= DEMO_PHASES.length;
+  const lab = (...n) => n.map((name) => ({ name }));
+  const items = [
+    { number: 41, title: "filestats：新增 --since 只統計近期修改的檔案", html_url: "#", labels: done ? lab(LABEL.ready) : lab(LABEL.running, "phase:" + DEMO_PHASES[k]) },
+    { number: 42, title: "integrate：加入 Romberg 積分法", html_url: "#", labels: lab(LABEL.queued) },
+    { number: 43, title: "README 補上手機派工的說明", html_url: "#", labels: lab(LABEL.queued) },
+    { number: 38, title: "filestats：--duplicates 支援 --top", html_url: "#", labels: lab(LABEL.ready) },
+    { number: 40, title: "filestats：--duplicates 支援 --top", html_url: "#", pull_request: {}, body: "Closes #38", labels: [] },
+  ];
+  if (k >= 2) items.push({ number: 44, title: "filestats：新增 --since 只統計近期修改的檔案", html_url: "#", pull_request: {}, body: "Closes #41", labels: [] });
+  return items;
+}
+
+/* ---------- 場景（暖色卡通辦公室，用 canvas 向量繪製） ---------- */
+const W = 360, H = 500;
+const cv = document.getElementById("scene");
+const g = cv.getContext("2d");
+(function fit() {
+  const dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+  cv.width = W * dpr; cv.height = H * dpr;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+})();
+function box(x, y, w, h, r, fill, stroke) {
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.stroke(); }
+}
+function oval(x, y, rx, ry, fill) { g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fillStyle = fill; g.fill(); }
+function path(pts) { g.beginPath(); g.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]); }
+function line(pts, stroke, w) { path(pts); g.strokeStyle = stroke; g.lineWidth = w || 1; g.lineCap = "round"; g.lineJoin = "round"; g.stroke(); }
+function poly(pts, fill) { path(pts); g.closePath(); g.fillStyle = fill; g.fill(); }
+function vgrad(y0, y1, stops) { const gr = g.createLinearGradient(0, y0, 0, y1); for (const [o, c] of stops) gr.addColorStop(o, c); return gr; }
+function glow(x, y, r, rgb, a) {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, `rgba(${rgb},${a})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+const shade = (x, y, rx, ry) => oval(x, y, rx, ry, "rgba(70,35,15,.2)");
+
+const TOWERS = (() => {
+  let s = 11; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const out = []; let x = 4;
+  while (x < 250) { const w = 10 + rnd() * 13; out.push([x, w, 16 + rnd() * 40, rnd()]); x += w + 2 + rnd() * 4; }
+  return out;
+})();
+const NOTE = ["#ffe27a", "#ffa9bb", "#a6e79a", "#9fd6ff"];
+const BOOK = ["#d9574a", "#f2b13c", "#4fae6a", "#6fb3f2", "#f4ecd9", "#a57be0", "#ef8f5a"];
+
+function skyline(t) {
+  box(0, 0, W, 90, 0, "#2b2740");
+  g.save(); g.beginPath(); g.rect(8, 6, 242, 74); g.clip();
+  g.fillStyle = vgrad(6, 80, [[0, "#5566c9"], [0.5, "#ea92b1"], [0.85, "#ffc27a"], [1, "#ffdda6"]]);
+  g.fillRect(8, 6, 242, 74);
+  glow(150, 70, 52, "255,238,180", 0.9); oval(150, 70, 11, 11, "#fff4cc");
+  for (const [x, w, h] of TOWERS) box(x - 3, 80 - h * 0.62, w, h, 1.5, "#9a84cf");
+  TOWERS.forEach(([x, w, h, r], i) => {
+    if (r < 0.3) return;
+    const by = 80 - h;
+    box(x + 4, by, w * 0.82, h + 4, 1.5, "#443a78");
+    for (let yy = by + 4, j = 0; yy < 76; yy += 6, j++) for (let c = 0; c < 2; c++) {
+      const on = (i * 7 + j * 3 + c * 5 + Math.floor(t / 2.5 + i)) % 4 < 2;
+      if (on) box(x + 6 + c * (w * 0.36), yy, 2.4, 2.8, 0.5, "#ffe59a");
+    }
+  });
+  for (const s of [30, 112, 196]) poly([s, 6, s + 14, 6, s - 18, 80, s - 32, 80], "rgba(255,255,255,.13)");
+  g.restore();
+  for (const x of [8, 89, 170, 250]) box(x - 2, 4, 4, 78, 1, "#2b2740");
+  box(6, 3, 246, 4, 1, "#2b2740");
+  box(0, 80, W, 10, 0, "#8a5a33"); box(0, 80, W, 2.5, 0, "#b88150");
+}
+function corkboard(n) {
+  box(258, 8, 94, 66, 4, "#8a5a33"); box(262, 12, 86, 58, 2, "#dcae72");
+  for (let i = 0; i < Math.min(n, 8); i++) {
+    g.save(); g.translate(274 + (i % 4) * 21, 27 + Math.floor(i / 4) * 27); g.rotate(((i * 37) % 9 - 4) * 0.03);
+    box(-8, -9, 16, 18, 1.5, NOTE[i % 4]);
+    line([-5, -2, 5, -2], "rgba(60,40,20,.35)", 1); line([-5, 2, 3, 2], "rgba(60,40,20,.35)", 1);
+    oval(0, -8, 1.8, 1.8, "#d9574a"); g.restore();
+  }
+}
+function floor() {
+  g.fillStyle = vgrad(90, H, [[0, "#f1c68c"], [1, "#cf9258"]]); g.fillRect(0, 90, W, H - 90);
+  for (let y = 90, row = 0; y < H; y += 13, row++) {
+    line([0, y, W, y], "rgba(120,70,30,.15)", 1);
+    for (let x = (row % 2) * 30 + 14; x < W; x += 60) line([x, y, x, y + 13], "rgba(120,70,30,.12)", 1);
+  }
+  g.fillStyle = vgrad(90, 330, [[0, "rgba(255,240,190,.3)"], [1, "rgba(255,240,190,0)"]]);
+  for (const x of [22, 103, 184]) { path([x, 90, x + 62, 90, x + 10, 330, x - 52, 330]); g.closePath(); g.fill(); }
+}
+function plant(x, y, s) {
+  shade(x, y + 1, 11 * s, 3.5 * s);
+  for (const [dx, dy, a, c] of [[-9, -20, -0.6, "#3f9659"], [9, -21, 0.6, "#3f9659"], [-5, -15, -1.1, "#57b872"], [6, -15, 1.1, "#57b872"], [0, -27, 0, "#4fae6a"]]) {
+    g.save(); g.translate(x + dx * s, y + dy * s); g.rotate(a); oval(0, 0, 5 * s, 11 * s, c); g.restore();
+  }
+  poly([x - 8 * s, y - 12 * s, x + 8 * s, y - 12 * s, x + 6 * s, y, x - 6 * s, y], "#c8663f");
+  box(x - 9 * s, y - 14 * s, 18 * s, 4 * s, 1.5, "#de7c52");
+}
+function desk(x, y, w) {
+  shade(x + w / 2, y + 41, w / 2 - 2, 5);
+  box(x + 2, y + 12, w - 4, 28, 4, "#a56c3a"); box(x + 8, y + 24, w - 16, 12, 2, "#955f31");
+  box(x, y, w, 20, 6, "#d9a064"); box(x + 4, y + 2, w - 8, 3, 2, "rgba(255,255,255,.28)");
+}
+function chair(cx, cy) { box(cx - 19, cy - 12, 38, 48, 12, "#2f3553"); box(cx - 14, cy - 8, 28, 5, 2.5, "rgba(255,255,255,.12)"); }
+function laptop(x, y, rgb, on) {
+  box(x - 16, y, 32, 19, 3, "#d3dae5"); box(x - 16, y, 32, 4, 3, "#eef2f7");
+  if (on) glow(x, y + 10, 9, rgb, 0.8);
+  oval(x, y + 10, 2.8, 2.8, on ? `rgb(${rgb})` : "#a3adbd");
+}
+function mug(x, y, t, steam) {
+  box(x - 4, y - 7, 8, 8, 2, "#fff7ea"); g.beginPath(); g.arc(x + 4.5, y - 3, 2.4, -1.2, 1.2); g.strokeStyle = "#fff7ea"; g.lineWidth = 1.5; g.stroke();
+  if (steam) for (const k of [0, 1]) {
+    const p = (t * 0.6 + k * 0.5) % 1;
+    line([x - 1.5 + k * 3 + Math.sin(p * 6) * 1.2, y - 9 - p * 9, x - 1.5 + k * 3 + Math.sin(p * 6 + 1) * 1.2, y - 12 - p * 9], `rgba(255,255,255,${0.55 * (1 - p)})`, 1.2);
+  }
+}
+function papers(x, y, n) {
+  for (let k = 0; k < n; k++) { box(x - 10 + (k % 2), y - 5 - k * 3, 20, 6, 1, k % 2 ? "#eef1f6" : "#ffffff"); line([x - 7, y - 2 - k * 3, x + 5, y - 2 - k * 3], "rgba(90,100,120,.4)", 0.8); }
+}
+function hair(cx, y, o) {
+  g.fillStyle = o.hair;
+  g.beginPath(); g.ellipse(cx, y - 1.5, 14.3, 12.6, 0, Math.PI, Math.PI * 2); g.closePath(); g.fill();
+  if (o.style === "bun") oval(cx, y - 15.5, 5.5, 5, o.hair);
+  if (o.style === "bob") { box(cx - 15, y - 3, 5.5, 14, 2.7, o.hair); box(cx + 9.5, y - 3, 5.5, 14, 2.7, o.hair); }
+  if (o.style === "curly") for (let a = 0; a <= 6; a++) { const an = Math.PI + a * Math.PI / 6; oval(cx + Math.cos(an) * 12.5, y - 2 + Math.sin(an) * 10.5, 4.6, 4.6, o.hair); }
+  oval(cx - 5, y - 6.5, 7.5, 4.6, o.hair); oval(cx + 6, y - 7, 6.5, 4.2, o.hair);
+}
+function chibi(cx, cy, o, t) {
+  const y = cy + (o.busy ? Math.sin(t * 7) * 1.1 : Math.sin(t * 1.6) * 0.5);
+  const k = o.busy ? Math.sin(t * 14) * 1.3 : 0;
+  box(cx - 19, y + 15, 9, 20 + k, 4.5, o.dark); box(cx + 10, y + 15, 9, 20 - k, 4.5, o.dark);
+  box(cx - 14, y + 10, 28, 30, 10, o.top);
+  if (o.tie) { poly([cx - 6, y + 10.5, cx + 6, y + 10.5, cx, y + 21], "#ffffff"); poly([cx - 1.8, y + 13, cx + 1.8, y + 13, cx + 2.2, y + 23, cx, y + 26, cx - 2.2, y + 23], "#c8453a"); }
+  else { g.beginPath(); g.arc(cx, y + 10.5, 5.5, 0, Math.PI); g.fillStyle = o.skin; g.fill(); }
+  oval(cx - 13.2, y + 1.5, 2.3, 3, o.skin); oval(cx + 13.2, y + 1.5, 2.3, 3, o.skin);
+  oval(cx, y, 13.5, 12.5, o.skin);
+  hair(cx, y, o);
+  g.strokeStyle = "#3a2a22"; g.lineWidth = 1.4; g.lineCap = "round";
+  if (!o.busy) for (const sx of [-5.5, 5.5]) { g.beginPath(); g.arc(cx + sx, y + 4.2, 2.4, Math.PI * 1.12, Math.PI * 1.88); g.stroke(); }
+  else if (t % 3.7 < 0.13) { line([cx - 7.5, y + 3.2, cx - 3.5, y + 3.2], "#3a2a22", 1.4); line([cx + 3.5, y + 3.2, cx + 7.5, y + 3.2], "#3a2a22", 1.4); }
+  else for (const sx of [-5.5, 5.5]) { oval(cx + sx, y + 3, 1.8, 2.5, "#3a2a22"); oval(cx + sx + 0.6, y + 2.1, 0.65, 0.65, "#ffffff"); }
+  oval(cx - 8.6, y + 6.6, 2.6, 1.5, "rgba(240,110,110,.42)"); oval(cx + 8.6, y + 6.6, 2.6, 1.5, "rgba(240,110,110,.42)");
+  g.strokeStyle = "#3a2a22"; g.lineWidth = 1.2; g.beginPath(); g.arc(cx, y + 6.2, 2.3, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+  if (!o.busy && !o.tie) {
+    const p = (t * 0.35) % 1;
+    g.font = "700 8px sans-serif"; g.fillStyle = `rgba(70,60,110,${0.7 * (1 - p)})`; g.fillText("z", cx + 15 + p * 4, y - 12 - p * 10);
+  }
+}
+function glassH(y, doors) {
+  const segs = []; let x = 0;
+  for (const [a, b] of doors) { segs.push([x, a]); x = b; }
+  segs.push([x, W]);
+  for (const [a, b] of segs) {
+    g.fillStyle = vgrad(y - 16, y, [[0, "rgba(220,243,255,.5)"], [1, "rgba(175,218,246,.24)"]]); g.fillRect(a, y - 16, b - a, 16);
+    for (let s = a + 16; s < b - 8; s += 44) poly([s, y - 15, s + 7, y - 15, s - 2, y - 2, s - 9, y - 2], "rgba(255,255,255,.28)");
+    box(a, y - 17.5, b - a, 2, 1, "rgba(255,255,255,.9)"); box(a, y - 1, b - a, 3, 1, "#3a3f5c");
+    if (a > 0) box(a - 1.5, y - 19, 3, 21, 1, "#3a3f5c");
+    if (b < W) box(b - 1.5, y - 19, 3, 21, 1, "#3a3f5c");
+  }
+}
+function glassV(x, y0, y1, doors) {
+  let y = y0;
+  for (const [a, b] of doors.concat([[y1, y1]])) {
+    box(x - 2.5, y, 5, a - y, 1.5, "rgba(190,228,250,.5)"); box(x - 0.5, y, 1, a - y, 0, "rgba(255,255,255,.8)");
+    box(x - 2.5, a - 3, 5, 3, 1, "#3a3f5c"); y = b;
+  }
+}
+
+const CAST = {
+  chair: { skin: "#f3cba5", hair: "#2a211c", style: "short", top: "#33415e", dark: "#27324a", tie: true },
+  author: { skin: "#f6d3b0", hair: "#6a3f2a", style: "bun", top: "#3dbfae", dark: "#2a9789", rgb: "61,191,174", rug: "#bfe6dd" },
+  reviewer: { skin: "#f1c59c", hair: "#e3b55a", style: "bob", top: "#9f82e6", dark: "#7f62c8", rgb: "159,130,230", rug: "#ddd3f6" },
+  verifier: { skin: "#e9b98f", hair: "#3a2c3f", style: "curly", top: "#ee8f52", dark: "#cf7238", rgb: "238,143,82", rug: "#f8d9c1" },
+};
+function agentRoom(key, rx, ry, busy, t) {
+  const c = CAST[key];
+  box(rx + 24, ry + 40, 124, 74, 12, c.rug); box(rx + 29, ry + 45, 114, 64, 9, null, "rgba(255,255,255,.75)");
+  if (key === "author") {
+    line([rx + 14, ry + 40, rx + 10, ry + 56], "#6b6f86", 2); line([rx + 42, ry + 40, rx + 46, ry + 56], "#6b6f86", 2);
+    box(rx + 6, ry + 6, 44, 36, 3, "#6b6f86"); box(rx + 8, ry + 8, 40, 32, 2, "#ffffff");
+    line([rx + 12, ry + 15, rx + 28, ry + 15], "#3dbfae", 2); line([rx + 12, ry + 22, rx + 40, ry + 22], "#ef6a5b", 2); line([rx + 12, ry + 29, rx + 24, ry + 29], "#6fb3f2", 2);
+    box(rx + 34, ry + 11, 9, 7, 1, NOTE[0]); plant(rx + 154, ry + 116, 0.9);
+  } else if (key === "reviewer") {
+    line([rx + 138, ry + 44, rx + 138, ry + 60], "#6b6f86", 2); box(rx + 128, ry + 58, 20, 3, 1.5, "#6b6f86");
+    box(rx + 120, ry + 6, 36, 40, 3, "#b88150"); box(rx + 123, ry + 11, 30, 32, 2, "#ffffff"); box(rx + 131, ry + 3, 14, 6, 2, "#8b95a3");
+    for (let i = 0; i < 3; i++) { line([rx + 127, ry + 18 + i * 9, rx + 129, ry + 20 + i * 9, rx + 133, ry + 15 + i * 9], "#4fae6a", 1.8); line([rx + 137, ry + 18 + i * 9, rx + 149, ry + 18 + i * 9], "#a3adbd", 1.5); }
+    plant(rx + 18, ry + 116, 0.9);
+  } else {
+    g.save(); g.translate(0, 14);
+    shade(rx + 30, ry + 50, 24, 4); box(rx + 8, ry + 14, 44, 34, 4, "#a56c3a"); box(rx + 6, ry + 10, 48, 8, 3, "#d9a064");
+    box(rx + 12, ry + 24, 16, 20, 2, "#955f31"); box(rx + 32, ry + 24, 16, 20, 2, "#955f31");
+    poly([rx + 15, ry - 2, rx + 27, ry - 2, rx + 24, ry + 7, rx + 18, ry + 7], "#f2c14e"); box(rx + 19, ry + 7, 4, 3, 0, "#d9a63a");
+    oval(rx + 42, ry + 2, 7, 7, "#ffffff"); oval(rx + 42, ry + 2, 7, 7, null); g.strokeStyle = "#3a3f5c"; g.lineWidth = 1.5; g.stroke();
+    line([rx + 42, ry + 2, rx + 42, ry - 2], "#3a3f5c", 1.2); line([rx + 42, ry + 2, rx + 45, ry + 3], "#3a3f5c", 1.2);
+    g.restore();
+    plant(rx + 154, ry + 116, 0.9);
+  }
+  chair(rx + 86, ry + 46);
+  chibi(rx + 86, ry + 46, Object.assign({ busy }, c), t);
+  desk(rx + 34, ry + 70, 104);
+  laptop(rx + 86, ry + 60, c.rgb, busy);
+  mug(rx + 50, ry + 78, t, !busy);
+  if (busy) papers(rx + 122, ry + 80, 2);
+}
+function ciRoom(rx, ry, on, t) {
+  box(rx + 6, ry + 6, 164, 126, 8, "#454f6e");
+  for (let x = rx + 24; x < rx + 170; x += 18) line([x, ry + 8, x, ry + 130], "rgba(255,255,255,.05)", 1);
+  for (let y = ry + 24; y < ry + 132; y += 18) line([rx + 8, y, rx + 168, y], "rgba(255,255,255,.05)", 1);
+  if (on) glow(rx + 70, ry + 66, 80, "120,220,255", 0.22);
+  for (let k = 0; k < 2; k++) {
+    const x = rx + 18 + k * 54;
+    oval(x + 22, ry + 114, 24, 5, "rgba(0,0,0,.3)");
+    box(x, ry + 14, 44, 100, 5, "#1c2236"); box(x + 3, ry + 17, 38, 94, 3, "#2a3350");
+    for (let i = 0; i < 9; i++) {
+      const yy = ry + 21 + i * 10;
+      box(x + 6, yy, 32, 6, 2, "#1a2034");
+      const c1 = on ? ["95,207,139", "242,177,60", "43,74,102"][(Math.floor(t * 4) + i + k) % 3] : (i % 4 === 0 ? "63,143,98" : "43,74,102");
+      if (on && c1 !== "43,74,102") glow(x + 10, yy + 3, 5, c1, 0.7);
+      oval(x + 10, yy + 3, 1.6, 1.6, `rgb(${c1})`);
+      oval(x + 16, yy + 3, 1.6, 1.6, on && (Math.floor(t * 6) + i) % 2 ? "#aef6ff" : "#2b4a66");
+      box(x + 22, yy + 2, 13, 2, 1, "#3a4566");
+    }
+  }
+  box(rx + 143, ry + 68, 6, 22, 2, "#2a3350"); box(rx + 134, ry + 88, 24, 5, 2.5, "#1c2236");
+  box(rx + 130, ry + 40, 32, 28, 4, "#141a2a"); box(rx + 133, ry + 43, 26, 22, 2, "#0d1220");
+  if (on) { g.beginPath(); g.arc(rx + 146, ry + 54, 6, t * 5, t * 5 + 4.2); g.strokeStyle = "#f2b13c"; g.lineWidth = 2.2; g.lineCap = "round"; g.stroke(); }
+  else line([rx + 140, ry + 54, rx + 144.5, ry + 58.5, rx + 152, ry + 49], "#5fcf8b", 2.4);
+}
+
+function draw(view, t) {
+  g.clearRect(0, 0, W, H);
+  floor();
+  skyline(t);
+  corkboard(view.queued);
+
+  /* 董事長室 */
+  shade(35, 166, 28, 4);
+  box(10, 98, 50, 66, 4, "#7b4d28"); box(13, 101, 44, 60, 2, "#5a3719");
+  for (let r = 0; r < 3; r++) { for (let i = 0; i < 6; i++) box(15 + i * 7, 103 + r * 20 + (i * 3 + r) % 4, 5.5, 15 - (i * 3 + r) % 4, 1, BOOK[(i + r * 2) % 7]); box(13, 118 + r * 20, 44, 2.5, 0, "#7b4d28"); }
+  plant(78, 168, 1.05); plant(330, 206, 1.15);
+  line([300, 176, 300, 122], "#3a3f5c", 2.5); oval(300, 178, 9, 3, "#3a3f5c"); glow(300, 124, 34, "255,214,140", 0.5);
+  poly([290, 124, 310, 124, 306, 108, 294, 108], "#ffe3a6");
+  box(88, 126, 184, 78, 12, "#8f4250"); box(94, 132, 172, 66, 9, "#a65060"); box(100, 138, 160, 54, 7, null, "rgba(255,225,170,.55)");
+  chair(180, 130);
+  const alert = view.attention > 0;
+  chibi(180, 130, Object.assign({ busy: alert || view.inbox > 0 }, CAST.chair), t);
+  desk(112, 152, 136);
+  box(164, 176, 32, 11, 2, "#e8c469"); g.font = "700 7px 'Noto Sans TC',sans-serif"; g.fillStyle = "#5a3d10"; g.textAlign = "center"; g.fillText("董事長", 180, 184.5); g.textAlign = "left";
+  box(120, 158, 28, 8, 2, "#3a4152"); papers(134, 160, Math.min(view.inbox, 5));
+  mug(168, 166, t, true);
+  const pulse = 0.55 + Math.sin(t * 6) * 0.35;
+  if (alert) glow(232, 148, 30, "239,90,80", pulse); else if (view.inbox > 0) glow(232, 150, 26, "255,200,110", 0.6);
+  oval(232, 168, 8, 2.6, "#3a3f5c"); line([232, 167, 232, 156], "#3a3f5c", 2.2);
+  poly([223, 156, 241, 156, 237, 144, 227, 144], alert ? "#ef5a50" : view.inbox > 0 ? "#ffd27a" : "#cfc6b4");
+  glassH(222, [[58, 84], [276, 302]]);
+
+  /* 三間工作室與 CI 機房 */
+  agentRoom("author", 4, 226, view.at.author.length > 0, t);
+  agentRoom("reviewer", 184, 226, view.at.reviewer.length > 0, t);
+  glassH(360, [[58, 84], [276, 302]]);
+  agentRoom("verifier", 4, 364, view.at.verifier.length > 0, t);
+  ciRoom(184, 364, view.at.ci.length > 0, t);
+  glassV(180, 222, H, [[300, 326], [440, 466]]);
+
+  g.fillStyle = vgrad(H - 60, H, [[0, "rgba(50,25,45,0)"], [1, "rgba(50,25,45,.16)"]]); g.fillRect(0, H - 60, W, 60);
+}
+
+/* ---------- 畫面：疊字、說明、清單 ---------- */
+let roles = { author: "codex", reviewer: "agy", verifier: "claude", escalation: "claude" };
+let tasks = [];
+let mode = "load";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const who = (role) => AGENT_NAME[roles[role]] || roles[role] || role;
+
+function buildView() {
+  const at = { author: [], reviewer: [], verifier: [], ci: [] };
+  let queued = 0, inbox = 0, attention = 0;
+  for (const t of tasks) {
+    if (t.state === "running") at[PHASE[t.phase].at].push(t);
+    else if (t.state === "queued") queued++;
+    else if (t.state === "ready" || t.state === "openpr") inbox++;
+    else if (t.state === "attention") attention++;
+  }
+  return { at, queued, inbox, attention };
+}
+function holder(t) {
+  if (t.state === "running") {
+    const at = PHASE[t.phase].at;
+    return at === "ci" ? "CI" : who(at);
+  }
+  if (t.state === "queued") return "待辦牆";
+  if (t.state === "backlog") return "還沒貼 queued";
+  return "董事長";
+}
+function phaseText(t) {
+  if (t.state !== "running") return STATE_TEXT[t.state];
+  return t.exact ? PHASE[t.phase].text : (t.phase === "author" ? "撰寫與檢查中" : "審查或驗證中");
+}
+function pos(x, y) { return `left:${(x / W * 100).toFixed(2)}%;top:${(y / H * 100).toFixed(2)}%`; }
+
+function render() {
+  const view = buildView();
+  draw(view, performance.now() / 1000);
+  const chip = document.getElementById("mode");
+  chip.dataset.mode = mode;
+  chip.textContent = { live: "LIVE", demo: "示範資料", error: "讀取失敗", load: "LOADING" }[mode];
+
+  const tags = [
+    [8, 186, "董事長室", ""], [8, 334, "開發", who("author")], [190, 334, "審查", who("reviewer")],
+    [8, 474, "驗證與接手", who("verifier")], [196, 474, "CI", "GitHub Actions"],
+  ].map(([x, y, a, b]) => `<span class="tag" style="${pos(x, y)}">${esc(a)}${b ? ` <small>${esc(b)}</small>` : ""}</span>`);
+
+  const bubbles = [];
+  const link = (t, x, y, tone, text) => bubbles.push(
+    `<a class="bubble" data-tone="${tone}" href="${esc(t.url)}" style="${pos(x, y)}"><b>#${t.num}</b>${esc(text)}</a>`);
+  const spots = { author: [90, 252], reviewer: [270, 252], verifier: [90, 390], ci: [248, 374] };
+  for (const key of Object.keys(spots)) {
+    const t = view.at[key][0];
+    if (t) link(t, spots[key][0], spots[key][1], "info", phaseText(t));
+  }
+  const urgent = tasks.find((t) => t.state === "attention");
+  const waiting = tasks.find((t) => t.state === "ready" || t.state === "openpr");
+  if (urgent) link(urgent, 180, 110, "bad", "需要你處理");
+  else if (waiting) link(waiting, 180, 110, "ok", view.inbox > 1 ? `${view.inbox} 件等你合併` : "等你合併");
+  if (view.queued) tags.push(`<span class="tag" style="${pos(264, 62)}">排隊 ${view.queued} 件</span>`);
+  document.getElementById("overlay").innerHTML = tags.join("") + bubbles.join("");
+
+  const running = tasks.filter((t) => t.state === "running");
+  const parts = [];
+  if (running.length) parts.push(`${running.length} 件進行中`);
+  if (view.queued) parts.push(`${view.queued} 件排隊`);
+  if (view.inbox) parts.push(`${view.inbox} 件等你合併`);
+  if (view.attention) parts.push(`${view.attention} 件需要你處理`);
+  document.getElementById("summary").textContent = mode === "load" ? "讀取中…" : (parts.join("，") || "目前沒有進行中的任務");
+
+  const now = document.getElementById("now");
+  if (urgent) now.textContent = `#${urgent.num} 停下來了，需要你看一下：${urgent.title}`;
+  else if (running.length) now.textContent = `現在：${holder(running[0])} 正在處理 #${running[0].num}（${phaseText(running[0])}）。`;
+  else if (waiting) now.textContent = `沒有人在忙。#${waiting.num} 等你合併。`;
+  else if (view.queued) now.textContent = "有任務在排隊，電腦上的 watch.py 開著就會自動開始。";
+  else now.textContent = mode === "load" ? "讀取中…" : "辦公室很安靜。把 issue 貼上 queued 就會開工。";
+
+  const list = document.getElementById("list");
+  if (!tasks.length) list.innerHTML = `<h2>任務</h2><p class="empty">沒有開著的 issue。</p>`;
+  else list.innerHTML = `<h2>任務</h2>` + tasks.map((t) => `
+    <a class="task" data-state="${t.state}" href="${esc(t.url)}">
+      <span class="num">#${t.num}</span><span class="title">${esc(t.title)}</span>
+      <span class="meta"><span class="pill">${esc(phaseText(t))}</span><span>在 ${esc(holder(t))}</span>${t.pr && t.state !== "openpr" ? `<span>PR #${t.pr.num}</span>` : ""}</span>
+    </a>`).join("");
+}
+
+/* ---------- 讀取 ---------- */
+let demoStep = 0, lastOk = null, timer = null;
+async function loadRoles() {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${CFG.repo}/${CFG.branch}/scripts/agents.json`, { cache: "no-cache" });
+    if (r.ok) roles = Object.assign(roles, (await r.json()).roles || {});
+  } catch (e) { /* 讀不到就用預設分工 */ }
+}
+async function load() {
+  const demo = new URLSearchParams(location.search).has("demo");
+  const foot = document.getElementById("foot");
+  try {
+    if (demo) throw new Error("demo");
+    const r = await fetch(`https://api.github.com/repos/${CFG.repo}/issues?state=open&per_page=100`, { headers: { Accept: "application/vnd.github+json" } });
+    if (r.status === 403 || r.status === 429) {
+      mode = lastOk ? "live" : "error";
+      foot.textContent = "GitHub 暫時限制了讀取次數，稍後會自動再試。畫面是上一次讀到的狀態。";
+      if (!lastOk) tasks = [];
+    } else if (!r.ok) {
+      throw new Error("HTTP " + r.status);
+    } else {
+      tasks = derive(await r.json());
+      mode = "live"; lastOk = new Date();
+      foot.innerHTML = `資料來自 <code>${esc(CFG.repo)}</code> 的 issue 標籤，每 ${CFG.pollMs / 1000} 秒更新一次。上次更新 ${lastOk.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}。`;
+    }
+  } catch (e) {
+    if (lastOk) { mode = "error"; foot.textContent = "這次沒讀到 GitHub，畫面是上一次讀到的狀態。"; }
+    else {
+      mode = "demo"; tasks = derive(demoItems(demoStep++));
+      foot.textContent = "讀不到 GitHub，現在顯示的是示範資料，任務會自己一站一站往前走。網址加上 ?demo 也會進入示範模式。";
+    }
+  }
+  render();
+  clearTimeout(timer);
+  timer = setTimeout(load, mode === "demo" ? 3500 : CFG.pollMs);
+}
+document.getElementById("refresh").addEventListener("click", load);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && mode !== "demo") load(); });
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setInterval(() => { if (!document.hidden) draw(buildView(), performance.now() / 1000); }, 90);
+render();
+loadRoles().then(load);
+</script>
+</body>
+</html>
